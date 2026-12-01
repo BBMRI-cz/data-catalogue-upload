@@ -10,6 +10,7 @@ Guidance for AI coding agents (primarily Claude Code) working in this repository
 - **biobank_api** (`src/BiobankApi`) - a source API service that parses biobank XML exports and serves the patient/sample/clinical endpoints the uploader consumes.
 - **sequencing_api** (`src/SequencingApi`) - source API service for sequencing data. Domain (#54), persistence (#55) and MMCI ingestion (#56/#57) have landed. Same layering and in-process Quartz ingestion as biobank_api.
 - **TrainingSeeder** (`tools/TrainingSeeder`) - not a service: a one-shot tool that fills an empty biobank_api and sequencing_api database with a synthetic training dataset for work off our servers (#112). It draws every value from the real value counts exported by its read-only `export-vocabulary.sql` (the two `*-vocabulary.json` files, embedded at build) and generates every identifier and date. It builds aggregates through the domain `Create(...)` factories and saves them through the services' own repositories - composed per database by each service's `AddInfrastructure`, under a `BIOBANK_`/`SEQUENCING_` prefix on `POSTGRES_*` - so a schema change reaches it without edits. It only fills **empty** databases and only migrates one with no schema yet, because the repositories delete-then-insert on ids that could be real ones. Run only by `compose.training.yml`; no service references it. [`docs/training-dataset.md`](docs/training-dataset.md) is its guide.
+- **ExtractionEngine** (`src/ExtractionEngine`) - not a service: the shared **extraction engine** (#131), a library that will read a source's data files the way an approved *extraction file* says, against the *target schema* an API publishes, so a new biobank or a changed export format is a file rather than a reader in C#. So far it only parses target schemas (`TargetSchema.Parse`, Frictionless Table Schema v2 tables in our `{name, version, tables}` wrapper); reading data comes next. It is the one deliberate exception to "no shared project between the services": it has **no domain**, depends on nothing but ErrorOr (no EF Core, ASP.NET, Mediator or service - `EngineDependencyTests` guards it), and is referenced **only from an API's Infrastructure** (today `BiobankApi.Infrastructure`). [`docs/extraction.md`](docs/extraction.md) is its guide.
 
 Read [`ARCHITECTURE.md`](ARCHITECTURE.md) for the data flow and layering, and [`DEVELOPMENT.md`](DEVELOPMENT.md) for setup and local run instructions.
 
@@ -17,20 +18,22 @@ Read [`ARCHITECTURE.md`](ARCHITECTURE.md) for the data flow and layering, and [`
 
 - **.NET 10** (`net10.0`), pinned via `global.json`. Nullable + implicit usings on; warnings are errors (NuGet audit advisories `NU190x` are warnings only).
 - **One solution, central package management**: `Directory.Build.props` (shared TFM/analyzers) and `Directory.Packages.props` (all NuGet versions). Do not put `Version=` on individual `PackageReference`s.
-- **No shared kernel** - each service owns its own DDD base types (small, deliberate duplication; zero cross-service coupling).
+- **No shared kernel** - each service owns its own DDD base types (small, deliberate duplication; zero cross-service coupling). **The one exception is `ExtractionEngine`**, a shared library *without a domain*, referenced only from an API's Infrastructure; the services stay otherwise decoupled, and nothing else may be shared.
 
 ```
 DataCatalogueUpload.slnx  Directory.Build.props  Directory.Packages.props  global.json
 src/
-├── BiobankApi/     BiobankApi.{Domain,Application,Infrastructure,Web}
-├── SequencingApi/  SequencingApi.{Domain,Application,Infrastructure,Web}
-└── Uploader/       Uploader.{Domain,Application,Infrastructure,Host}
+├── BiobankApi/       BiobankApi.{Domain,Application,Infrastructure,Web}
+├── SequencingApi/    SequencingApi.{Domain,Application,Infrastructure,Web}
+├── Uploader/         Uploader.{Domain,Application,Infrastructure,Host}
+└── ExtractionEngine/ the shared extraction engine (no domain; referenced only from an API's Infrastructure)
 tools/
 └── TrainingSeeder/ the training dataset seeder (references both APIs' Infrastructure)
 tests/
 ├── BiobankApi.{UnitTests,IntegrationTests}
 ├── SequencingApi.{UnitTests,IntegrationTests}
 ├── Uploader.{UnitTests,IntegrationTests}
+├── ExtractionEngine.UnitTests
 └── TrainingSeeder.IntegrationTests
 ```
 
@@ -48,7 +51,7 @@ Dependency direction per service: `Web`/`Host` -> `Infrastructure` -> `Applicati
 
 ## biobank_api
 
-EF Core (Npgsql) + LINQ-to-XML (`System.Xml.Linq`). Domain `PatientAggregate` with `TissueSample`/`SerumSample`/`GenomeSample` and `DiagnosticSpecimen`; invariants enforced by `Create(...)` factories returning `ErrorOr`. Ingestion reads exports behind the `IPatientExportSource` port (`XmlExportParser` discovers files, the pure `XmlPatientReader` maps each `<patient>`). **A patient recurs in every weekly file, but each file lists only the last ~60 days of samples and specimens**, so `PatientExportHistory` merges all of a patient's files instead of letting the newest win: the header (consent, sex, birth date, patient accession numbers) comes from the newest file, samples accumulate keyed on type + `sampleId` (a newer listing replaces all of that sample's older rows), specimens accumulate keyed on `sampleId`, and a newest `consent="false"` clears them all. The API's data therefore depends on the whole export archive - never prune it. There is exactly one source per biobank, and the handler reads it and reports invalid records in an `IngestExportsCommandResult`. The Application ports live in subfolders: `Abstractions/Export/` (`IPatientExportSource`, `ExportParseResult`, `ExportParseError`) and `Abstractions/Repositories/` (`IPatientRepository`, implemented by `SqlPatientRepository`). CQRS: `GetPatientsQuery`, `IngestExportsCommand`. Host `BiobankApi.Web` runs the Minimal API and a **weekly Quartz job** (`IngestionJob`); it and `POST /admin/ingest` both start `IngestExportsCommand` through the singleton `IngestionRunner`, so a manual and a scheduled ingest never overlap. `POST` answers `202` at once (`409` while one runs); `GET /admin/ingest` reports `{running, last_run}` from the `ingest_run` table, which the handler writes as the ingest starts and completes with the counts, the per-record errors (a JSON text column) or the `failure` reason. Config via env vars (`POSTGRES_*`, `BIOBANK_*` incl. `BIOBANK_INGEST_CRON` for the schedule); see `BiobankOptions`.
+EF Core (Npgsql) + LINQ-to-XML (`System.Xml.Linq`). Domain `PatientAggregate` with `TissueSample`/`SerumSample`/`GenomeSample` and `DiagnosticSpecimen`; invariants enforced by `Create(...)` factories returning `ErrorOr`. Ingestion reads exports behind the `IPatientExportSource` port (`XmlExportParser` discovers files, the pure `XmlPatientReader` maps each `<patient>`). **A patient recurs in every weekly file, but each file lists only the last ~60 days of samples and specimens**, so `PatientExportHistory` merges all of a patient's files instead of letting the newest win: the header (consent, sex, birth date, patient accession numbers) comes from the newest file, samples accumulate keyed on type + `sampleId` (a newer listing replaces all of that sample's older rows), specimens accumulate keyed on `sampleId`, and a newest `consent="false"` clears them all. The API's data therefore depends on the whole export archive - never prune it. There is exactly one source per biobank, and the handler reads it and reports invalid records in an `IngestExportsCommandResult`. The Application ports live in subfolders: `Abstractions/Export/` (`IPatientExportSource`, `ExportParseResult`, `ExportParseError`) and `Abstractions/Repositories/` (`IPatientRepository`, implemented by `SqlPatientRepository`). CQRS: `GetPatientsQuery`, `IngestExportsCommand`, `GetExtractionSchemaQuery`. **biobank_api publishes its target schema for extraction files** - `biobank-api` version 1, in Frictionless Table Schema v2, embedded as `Infrastructure/Extraction/biobank-api.schema.json`: the five tables `patient`, `tissue_sample`, `serum_sample`, `genome_sample`, `diagnostic_specimen`, every column as the database stores it in snake_case with a one-sentence description, `patient_id` the patient's primary key and each child table's foreign key, no primary key on the sample and specimen tables (one sample id spans several rows), `categories` on `sex` and `retrieved`, surrogate ids and `ingest_run` left out. `BiobankExtractionSchema` loads it through the engine in `AddInfrastructure`, so a schema that does not load stops the host starting; `GET /admin/extraction/schema` serves the file unchanged through the `IExtractionSchema` port (`Abstractions/Extraction/`). `ExtractionSchemaPinTests` pins it to the EF Core model and the `Sex`/`Retrieved` enums - change a table or column and the schema changes in the same PR, with its version bumped ([`docs/extraction.md`](docs/extraction.md)). Host `BiobankApi.Web` runs the Minimal API and a **weekly Quartz job** (`IngestionJob`); it and `POST /admin/ingest` both start `IngestExportsCommand` through the singleton `IngestionRunner`, so a manual and a scheduled ingest never overlap. `POST` answers `202` at once (`409` while one runs); `GET /admin/ingest` reports `{running, last_run}` from the `ingest_run` table, which the handler writes as the ingest starts and completes with the counts, the per-record errors (a JSON text column) or the `failure` reason. Config via env vars (`POSTGRES_*`, `BIOBANK_*` incl. `BIOBANK_INGEST_CRON` for the schedule); see `BiobankOptions`.
 
 ## sequencing_api
 
@@ -103,7 +106,7 @@ dotnet test DataCatalogueUpload.slnx
 - Do not bypass the layers (no EF Core / `HttpClient` / `XmlReader` in `Application` or `Domain`).
 - Do not put NuGet versions on individual `PackageReference`s - use central package management.
 - Do not loosen analyzer/format settings to silence errors; fix the code instead.
-- Do not introduce a shared project between the services - keep their domains decoupled.
+- Do not introduce a shared project between the services - keep their domains decoupled. The extraction engine is the one documented exception (see **Solution layout**); do not grow it a domain or reference it from anywhere but an API's Infrastructure.
 
 ## Agent skills
 

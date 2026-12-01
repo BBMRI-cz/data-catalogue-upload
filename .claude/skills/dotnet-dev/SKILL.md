@@ -1,6 +1,6 @@
 ---
 name: dotnet-dev
-description: Coding patterns and architecture rules for the data-catalogue-upload .NET solution. Use when writing or modifying C# under src/ in any service (BiobankApi, SequencingApi, or Uploader) - adding domain aggregates/value objects, application use cases (Mediator commands/queries) and ports, infrastructure adapters (EF Core repositories, the biobank XML reader, the uploader's typed HttpClient gateways), or hand-written mappers. Covers the solution layout, Clean Architecture layer boundaries, ErrorOr validation, FluentValidation request validators, central package management, and the build/format/test loop.
+description: Coding patterns and architecture rules for the data-catalogue-upload .NET solution. Use when writing or modifying C# under src/ in any service (BiobankApi, SequencingApi, or Uploader) or the shared ExtractionEngine library - adding domain aggregates/value objects, application use cases (Mediator commands/queries) and ports, infrastructure adapters (EF Core repositories, the biobank XML reader, the uploader's typed HttpClient gateways), or hand-written mappers. Covers the solution layout, Clean Architecture layer boundaries, ErrorOr validation, FluentValidation request validators, central package management, and the build/format/test loop.
 ---
 
 # .NET development (data-catalogue-upload)
@@ -13,9 +13,10 @@ and validate with `dotnet format` + `dotnet build` before finishing.
 
 ```
 src/
-├── BiobankApi/     BiobankApi.{Domain,Application,Infrastructure,Web}
-├── SequencingApi/  SequencingApi.{Domain,Application,Infrastructure,Web}
-└── Uploader/       Uploader.{Domain,Application,Infrastructure,Host}
+├── BiobankApi/       BiobankApi.{Domain,Application,Infrastructure,Web}
+├── SequencingApi/    SequencingApi.{Domain,Application,Infrastructure,Web}
+├── Uploader/         Uploader.{Domain,Application,Infrastructure,Host}
+└── ExtractionEngine/ shared extraction engine; no domain, ErrorOr only, referenced only from an API's Infrastructure
 tools/
 └── TrainingSeeder/ synthetic training dataset; references both APIs' Infrastructure, referenced by nothing
 ```
@@ -30,6 +31,11 @@ generator under `tools/TrainingSeeder/Generation/` updating, not the domain loos
   an individual `<PackageReference>`.
 - **No shared kernel** - each service owns its own DDD base types (`Common/` AggregateRoot, Entity,
   ValueObject, strongly-typed ids). Small deliberate duplication; do **not** introduce a shared project.
+  **The one exception is `src/ExtractionEngine`** (#131, [`docs/extraction.md`](../../../docs/extraction.md)):
+  a library *without a domain* - tables, columns, types, keys; never patients or samples - whose only
+  dependency is ErrorOr (`EngineDependencyTests` guards it) and which only an API's **Infrastructure** may
+  reference. Each API turns its records into aggregates through its own factories. Keep everything but its
+  entry point and result types `internal`; don't give it a domain or reference it from another layer.
 
 ## Layers and dependency direction
 
@@ -162,7 +168,7 @@ answers `202` when it starts a run, `409` when one is already running. No busine
 consumers), enum values included - write them with
 `JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString())` so `BamIndex` reads as `bam_index`.
 
-**Every endpoint owns a response record and a mapper. No exceptions.** The rule is three parts:
+**Every endpoint owns a response record and a mapper - with one documented exception, the target schema (below).** The rule is three parts:
 
 1. **The response record lives in the endpoint file that serves it** - `Endpoints/PatientEndpoints.cs` holds
    `PatientEndpoints` *and* `PatientResponse`/`SampleResponse`/`SpecimenResponse`; `SummaryEndpoints.cs`
@@ -173,6 +179,10 @@ consumers), enum values included - write them with
    `SummaryResponseMapper`, `IngestStatusResponseMapper` (both APIs), and the uploader host's
    `SyncStatusResponseMapper`. Plain static `ToResponse` overloads, public entry
    point plus private ones per child type.
+   **The one exception is `GET /admin/extraction/schema`**, which serves the embedded target schema, a Frictionless
+   Table Schema v2 file, byte for byte (`Results.Text`, `application/json`). It is a standard document, not a
+   projection of a domain type: a response record re-serialized in snake_case would rename the standard's
+   own keys (`primaryKey`, `foreignKeys`, `itemType`) and stop it being a valid Table Schema.
 3. **Never serialize a Domain or Application type onto the wire.** Not an aggregate, not a `*CommandResult`,
    not a port DTO - even when the response would be a field-for-field copy. `/summary` and `/admin/ingest`
    both did this once and both were fixed: the duplication is the price of being able to change an internal
