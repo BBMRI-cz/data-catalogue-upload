@@ -22,9 +22,8 @@ internal static class ValueDecoder
         if (column.Field.Type is FieldType.List)
         {
             var items = new List<string>();
-            foreach (var raw in selected)
+            foreach (var item in selected.Select(raw => Narrow(column, raw)))
             {
-                var item = Narrow(column, raw);
                 if (item.IsError)
                 {
                     return item.Errors;
