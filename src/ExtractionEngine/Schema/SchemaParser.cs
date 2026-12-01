@@ -457,15 +457,13 @@ internal sealed class SchemaParser
 
     private void OnlyKnown(JsonElement element, string path, params string[] known)
     {
-        foreach (var property in element.EnumerateObject())
+        var unsupported = element.EnumerateObject().Where(property => !known.Contains(property.Name, StringComparer.Ordinal));
+        foreach (var property in unsupported)
         {
-            if (!known.Contains(property.Name, StringComparer.Ordinal))
-            {
-                Fail(
-                    SchemaErrorCodes.UnsupportedProperty,
-                    path,
-                    $"has property '{property.Name}', which is not supported; use {string.Join(", ", known)}");
-            }
+            Fail(
+                SchemaErrorCodes.UnsupportedProperty,
+                path,
+                $"has property '{property.Name}', which is not supported; use {string.Join(", ", known)}");
         }
     }
 
