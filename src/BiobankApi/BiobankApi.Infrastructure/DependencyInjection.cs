@@ -5,6 +5,7 @@ using BiobankApi.Infrastructure.Configuration;
 using BiobankApi.Infrastructure.Extraction;
 using BiobankApi.Infrastructure.Persistence;
 using BiobankApi.Infrastructure.Xml;
+using ExtractionEngine;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,7 +13,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace BiobankApi.Infrastructure;
 
-/// <summary>Composition of the biobank_api infrastructure layer (EF Core, repository, XML parser, target schema).</summary>
+/// <summary>Composition of the biobank_api infrastructure layer (EF Core, repository, export source, target schema).</summary>
 public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
@@ -28,12 +29,21 @@ public static class DependencyInjection
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IIngestRunRepository, SqlIngestRunRepository>();
 
-        // The single export source for this biobank; the ingestion handler reads it.
-        services.AddSingleton<IPatientExportSource>(_ => new XmlExportParser(options.BiobankXmlExportPath));
-
         // The target schema this API publishes for extraction files, loaded here so that a schema that does
         // not load throws while the host is being built, before it serves anything.
-        services.AddSingleton<IExtractionSchema>(BiobankExtractionSchema.LoadEmbedded());
+        var extractionSchema = BiobankExtractionSchema.LoadEmbedded();
+        services.AddSingleton<IExtractionSchema>(extractionSchema);
+
+        // The single export source for this biobank, chosen by BIOBANK_SOURCE; the ingestion handler reads it.
+        // The engine loads its extraction file on each ingest, so a file that is missing fails the ingest, not the host.
+        services.AddSingleton<IPatientExportSource>(_ => options.Source switch
+        {
+            BiobankSource.Extraction => new ExtractionPatientSource(
+                new ExtractionFileOnDisk(options.ExtractionFile!),
+                extractionSchema.Schema,
+                options.BiobankXmlExportPath),
+            _ => new XmlExportParser(options.BiobankXmlExportPath),
+        });
 
         return services;
     }

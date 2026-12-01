@@ -13,7 +13,8 @@ namespace BiobankApi.IntegrationTests;
 
 /// <summary>
 /// The real API with the Quartz scheduler off, its database on a throwaway SQLite file and the
-/// export source faked, so a test drives the real endpoints, runner, handler and repositories.
+/// export source faked, so a test drives the real endpoints, runner, handler and repositories. Built
+/// from settings instead, it keeps the export source those settings register.
 /// </summary>
 /// <remarks>
 /// A file, not <c>:memory:</c>: an ingest runs in the background while the test polls
@@ -23,9 +24,21 @@ namespace BiobankApi.IntegrationTests;
 internal sealed class BiobankWebApplicationFactory : WebApplicationFactory<Program>
 {
     private readonly string _databasePath = Path.Join(Path.GetTempPath(), $"biobank-{Guid.NewGuid():N}.db");
-    private readonly IPatientExportSource _source;
+    private readonly IPatientExportSource? _source;
+    private readonly IReadOnlyDictionary<string, string> _settings;
 
-    public BiobankWebApplicationFactory(IPatientExportSource source) => _source = source;
+    public BiobankWebApplicationFactory(IPatientExportSource source)
+    {
+        _source = source;
+        _settings = new Dictionary<string, string>();
+    }
+
+    /// <summary>The API configured by <paramref name="settings"/>, with the export source they choose.</summary>
+    public BiobankWebApplicationFactory(IReadOnlyDictionary<string, string> settings)
+    {
+        _source = null;
+        _settings = settings;
+    }
 
     /// <summary>Build the host and create the schema it reads and writes.</summary>
     public HttpClient CreateClientWithSchema()
@@ -41,6 +54,11 @@ internal sealed class BiobankWebApplicationFactory : WebApplicationFactory<Progr
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("DisableScheduler", "true");
+        foreach (var (key, value) in _settings)
+        {
+            builder.UseSetting(key, value);
+        }
+
         builder.ConfigureTestServices(services =>
         {
             // Swap the Postgres DbContext for SQLite; keep the real repositories. EF Core 10 applies
@@ -51,8 +69,11 @@ internal sealed class BiobankWebApplicationFactory : WebApplicationFactory<Progr
             services.RemoveAll<IDbContextOptionsConfiguration<BiobankDbContext>>();
             services.AddDbContext<BiobankDbContext>(db => db.UseSqlite($"Data Source={_databasePath}"));
 
-            services.RemoveAll<IPatientExportSource>();
-            services.AddSingleton(_source);
+            if (_source is not null)
+            {
+                services.RemoveAll<IPatientExportSource>();
+                services.AddSingleton(_source);
+            }
         });
     }
 
