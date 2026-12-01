@@ -14,8 +14,8 @@ public sealed class ExtractionSchemaEndpointTests
     [Fact]
     public async Task ServesTheEmbeddedSchemaUnchangedAsJson()
     {
-        using var factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder => builder.UseSetting("DisableScheduler", "true"));
+        using var baseFactory = new WebApplicationFactory<Program>();
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder.UseSetting("DisableScheduler", "true"));
         using var client = factory.CreateClient();
 
         using var response = await client.GetAsync("/admin/extraction/schema");
