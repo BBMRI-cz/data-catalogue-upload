@@ -39,7 +39,7 @@ Both default to `postgres` / `postgres`.
 Configuration is read from **environment variables** (no `.env` files are tracked). Defaults in
 `BiobankOptions` / `SequencingOptions` / `UploaderOptions` match the Docker databases above.
 
-**biobank_api:** `POSTGRES_USER|PASSWORD|DB|HOST|PORT`, `BIOBANK_HOST|PORT`, `BIOBANK_XML_EXPORT_PATH`,
+**biobank_api:** `POSTGRES_USER|PASSWORD|DB|HOST|PORT`, `BIOBANK_HOST|PORT`, `BIOBANK_DATA_PATH`,
 `BIOBANK_SOURCE` (`xml`, the default, or `extraction`) and `BIOBANK_EXTRACTION_FILE` (required with
 `extraction`; [`docs/extraction.md`](docs/extraction.md#choosing-the-reader)).
 For local runs against `biobank-db`, set `POSTGRES_PORT=5433`.

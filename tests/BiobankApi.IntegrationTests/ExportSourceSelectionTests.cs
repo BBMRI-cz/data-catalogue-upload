@@ -12,7 +12,7 @@ namespace BiobankApi.IntegrationTests;
 /// <summary>
 /// <c>BIOBANK_SOURCE</c> chooses the export source the host registers: today's XML reader by default,
 /// or the extraction engine running the extraction file <c>BIOBANK_EXTRACTION_FILE</c> names - over
-/// the export directory <c>BIOBANK_XML_EXPORT_PATH</c> names either way.
+/// the data directory <c>BIOBANK_DATA_PATH</c> names either way.
 /// </summary>
 public sealed class ExportSourceSelectionTests
 {
@@ -74,7 +74,7 @@ public sealed class ExportSourceSelectionTests
         {
             ["BIOBANK_SOURCE"] = "extraction",
             ["BIOBANK_EXTRACTION_FILE"] = MmciExtractionFile,
-            ["BIOBANK_XML_EXPORT_PATH"] = exports.Path,
+            ["BIOBANK_DATA_PATH"] = exports.Path,
         });
         using var client = factory.CreateClientWithSchema();
         Assert.IsType<ExtractionPatientSource>(factory.Services.GetRequiredService<IPatientExportSource>());
@@ -101,7 +101,7 @@ public sealed class ExportSourceSelectionTests
         {
             ["BIOBANK_SOURCE"] = "extraction",
             ["BIOBANK_EXTRACTION_FILE"] = missing,
-            ["BIOBANK_XML_EXPORT_PATH"] = ExportsPath,
+            ["BIOBANK_DATA_PATH"] = ExportsPath,
         });
         using var client = factory.CreateClientWithSchema();
 

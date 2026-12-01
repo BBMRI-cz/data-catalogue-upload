@@ -41,8 +41,8 @@ public static class DependencyInjection
             BiobankSource.Extraction => new ExtractionPatientSource(
                 new ExtractionFileOnDisk(options.ExtractionFile!),
                 extractionSchema.Schema,
-                options.BiobankXmlExportPath),
-            _ => new XmlExportParser(options.BiobankXmlExportPath),
+                options.BiobankDataPath),
+            _ => new XmlExportParser(options.BiobankDataPath),
         });
 
         return services;

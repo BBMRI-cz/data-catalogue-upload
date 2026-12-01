@@ -376,12 +376,12 @@ biobank_api reads its exports through one `IPatientExportSource`, chosen when th
 |---------|---------|
 | `BIOBANK_SOURCE` | `xml` (the default) for today's XML reader, `extraction` for the engine. Any other value stops the host at startup. |
 | `BIOBANK_EXTRACTION_FILE` | The path of the extraction file the engine runs. `BIOBANK_SOURCE=extraction` without it stops the host at startup, so a misconfigured deployment never runs an ingest. |
-| `BIOBANK_XML_EXPORT_PATH` | The export directory, as before. Under the engine it is the data directory the extraction file's `files` globs resolve against; the setting keeps its XML-specific name until the switch. |
+| `BIOBANK_DATA_PATH` | The data directory holding the exports. The XML reader reads it; under the engine the extraction file's `files` globs resolve against it. |
 
 ```bash
 BIOBANK_SOURCE=extraction \
 BIOBANK_EXTRACTION_FILE=extraction-files/mmci.json \
-BIOBANK_XML_EXPORT_PATH=data/exports \
+BIOBANK_DATA_PATH=data/exports \
   dotnet run --project src/BiobankApi/BiobankApi.Web
 ```
 

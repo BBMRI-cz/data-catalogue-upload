@@ -20,10 +20,10 @@ public sealed class BiobankOptions
     public int BiobankPort { get; init; } = 8001;
 
     /// <summary>
-    /// The export directory. The XML reader reads it; under the extraction engine it is the data directory
-    /// the extraction file's <c>files</c> patterns resolve against.
+    /// The data directory holding the biobank's exports (<c>BIOBANK_DATA_PATH</c>). The XML reader reads it;
+    /// under the extraction engine the extraction file's <c>files</c> patterns resolve against it.
     /// </summary>
-    public string BiobankXmlExportPath { get; init; } = "data/exports";
+    public string BiobankDataPath { get; init; } = "data/exports";
 
     /// <summary>Which export source reads the exports: <c>BIOBANK_SOURCE</c>, <c>xml</c> unless set.</summary>
     public BiobankSource Source { get; init; } = BiobankSource.Xml;
@@ -55,7 +55,7 @@ public sealed class BiobankOptions
             PostgresPort = ParseInt(configuration["POSTGRES_PORT"], defaults.PostgresPort),
             BiobankHost = configuration["BIOBANK_HOST"] ?? defaults.BiobankHost,
             BiobankPort = ParseInt(configuration["BIOBANK_PORT"], defaults.BiobankPort),
-            BiobankXmlExportPath = configuration["BIOBANK_XML_EXPORT_PATH"] ?? defaults.BiobankXmlExportPath,
+            BiobankDataPath = configuration["BIOBANK_DATA_PATH"] ?? defaults.BiobankDataPath,
             Source = source,
             ExtractionFile = extractionFile,
         };

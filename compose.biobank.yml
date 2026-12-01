@@ -34,8 +34,8 @@ services:
       POSTGRES_DB: biobank_api
       ASPNETCORE_URLS: http://+:8001
       RUN_MIGRATIONS: "true"
-      # Patient XML the parser ingests (weekly Quartz job + POST /admin/ingest).
-      BIOBANK_XML_EXPORT_PATH: /data/exports
+      # The data directory holding the exports the ingest reads (weekly Quartz job + POST /admin/ingest).
+      BIOBANK_DATA_PATH: /data/exports
     depends_on:
       - biobank-db
     ports:
