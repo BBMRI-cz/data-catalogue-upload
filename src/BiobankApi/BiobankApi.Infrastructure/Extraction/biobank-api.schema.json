@@ -1,0 +1,345 @@
+{
+  "name": "biobank-api",
+  "version": 1,
+  "tables": {
+    "patient": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "The source's own identifier for the patient, unique within this biobank.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "biobank",
+          "type": "string",
+          "description": "The code of the biobank holding the patient's material, such as MOU."
+        },
+        {
+          "name": "consent",
+          "type": "boolean",
+          "description": "Whether the patient gave informed consent; a patient without it keeps no samples, specimens or accession numbers."
+        },
+        {
+          "name": "sex",
+          "type": "string",
+          "description": "The patient's biological sex.",
+          "categories": ["male", "female"]
+        },
+        {
+          "name": "birth_year",
+          "type": "integer",
+          "description": "The year the patient was born."
+        },
+        {
+          "name": "birth_month",
+          "type": "integer",
+          "description": "The month the patient was born, from 1 for January to 12 for December."
+        },
+        {
+          "name": "accession_numbers",
+          "type": "list",
+          "itemType": "string",
+          "description": "The radiology accession numbers linking the patient to imaging studies, such as RDG2006028299."
+        }
+      ],
+      "primaryKey": ["patient_id"]
+    },
+    "tissue_sample": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The biobank's identifier for the sample, shared by every row the sample spans, such as BBM:2023:181:1.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "The patient the sample was taken from, filled from the patient record it was read under.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "material_type",
+          "type": "string",
+          "description": "The biobank's code for the kind of tissue, such as 1 for a malignant tumour or 53 for one kept in RNAlater.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "event_number",
+          "type": "integer",
+          "description": "The biobank's number for the collection event, shared by every sample taken at it."
+        },
+        {
+          "name": "collection_year",
+          "type": "integer",
+          "description": "The year the sample was collected."
+        },
+        {
+          "name": "biopsy",
+          "type": "string",
+          "description": "The pathology case the sample is linked to, such as 2023/2872-1."
+        },
+        {
+          "name": "predictive_number",
+          "type": "string",
+          "description": "The predictive-medicine case the sample is linked to, under which its sequencing is filed, such as 2023/1052."
+        },
+        {
+          "name": "samples_no",
+          "type": "integer",
+          "description": "How many aliquots the sample was divided into."
+        },
+        {
+          "name": "available_samples_no",
+          "type": "integer",
+          "description": "How many of the sample's aliquots are still available, zero once it is used up."
+        },
+        {
+          "name": "accession_numbers",
+          "type": "list",
+          "itemType": "string",
+          "description": "The radiology accession numbers linked to the sample."
+        },
+        {
+          "name": "diagnosis",
+          "type": "string",
+          "description": "The ICD-10 diagnosis at the time of sampling, written without a dot, such as C504."
+        },
+        {
+          "name": "p_tnm",
+          "type": "string",
+          "description": "The pathological TNM staging as the pathologist wrote it, kept as free text, such as T1N0M."
+        },
+        {
+          "name": "morphology",
+          "type": "string",
+          "description": "The ICD-O-3 morphology code of the tumour, such as 8500/32."
+        },
+        {
+          "name": "cut_time",
+          "type": "datetime",
+          "description": "When the tissue was cut out during the procedure."
+        },
+        {
+          "name": "freeze_time",
+          "type": "datetime",
+          "description": "When the tissue was frozen, shortly after it was cut out."
+        },
+        {
+          "name": "retrieved",
+          "type": "string",
+          "description": "Whether the sample was taken during a clinical procedure (operational) or how it was taken was not recorded (unknown).",
+          "categories": ["operational", "unknown"]
+        }
+      ],
+      "foreignKeys": [
+        { "fields": ["patient_id"], "reference": { "resource": "patient", "fields": ["patient_id"] } }
+      ]
+    },
+    "serum_sample": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The biobank's identifier for the sample, shared by every row the sample spans, such as BBMs:2023:524:K.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "The patient the sample was taken from, filled from the patient record it was read under.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "material_type",
+          "type": "string",
+          "description": "The biobank's code for the blood fraction, such as K for K3EDTA plasma or SD for serum kept in nitrogen.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "event_number",
+          "type": "integer",
+          "description": "The biobank's number for the collection event, shared by every sample taken at it."
+        },
+        {
+          "name": "collection_year",
+          "type": "integer",
+          "description": "The year the sample was collected."
+        },
+        {
+          "name": "biopsy",
+          "type": "string",
+          "description": "The pathology case the sample is linked to, such as 2023/2872-1."
+        },
+        {
+          "name": "predictive_number",
+          "type": "string",
+          "description": "The predictive-medicine case the sample is linked to, under which its sequencing is filed, such as 2023/1052."
+        },
+        {
+          "name": "samples_no",
+          "type": "integer",
+          "description": "How many aliquots the sample was divided into."
+        },
+        {
+          "name": "available_samples_no",
+          "type": "integer",
+          "description": "How many of the sample's aliquots are still available, zero once it is used up."
+        },
+        {
+          "name": "accession_numbers",
+          "type": "list",
+          "itemType": "string",
+          "description": "The radiology accession numbers linked to the sample."
+        },
+        {
+          "name": "diagnosis",
+          "type": "string",
+          "description": "The ICD-10 diagnosis the blood draw was linked to, written without a dot, such as C56."
+        },
+        {
+          "name": "taking_date",
+          "type": "datetime",
+          "description": "When the blood was drawn."
+        },
+        {
+          "name": "retrieved",
+          "type": "string",
+          "description": "Whether the sample was taken during a clinical procedure (operational) or how it was taken was not recorded (unknown).",
+          "categories": ["operational", "unknown"]
+        }
+      ],
+      "foreignKeys": [
+        { "fields": ["patient_id"], "reference": { "resource": "patient", "fields": ["patient_id"] } }
+      ]
+    },
+    "genome_sample": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The biobank's identifier for the sample, shared by every row the sample spans, such as BBMd:2023:249:PK.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "The patient the sample was taken from, filled from the patient record it was read under.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "material_type",
+          "type": "string",
+          "description": "The biobank's code for the source of the DNA, such as PK for whole blood or gD for extracted genomic DNA.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "event_number",
+          "type": "integer",
+          "description": "The biobank's number for the collection event, shared by every sample taken at it."
+        },
+        {
+          "name": "collection_year",
+          "type": "integer",
+          "description": "The year the sample was collected."
+        },
+        {
+          "name": "biopsy",
+          "type": "string",
+          "description": "The pathology case the sample is linked to, such as 2023/2872-1."
+        },
+        {
+          "name": "predictive_number",
+          "type": "string",
+          "description": "The predictive-medicine case the sample is linked to, under which its sequencing is filed, such as 2023/1052."
+        },
+        {
+          "name": "samples_no",
+          "type": "integer",
+          "description": "How many aliquots the sample was divided into."
+        },
+        {
+          "name": "available_samples_no",
+          "type": "integer",
+          "description": "How many of the sample's aliquots are still available, zero once it is used up."
+        },
+        {
+          "name": "accession_numbers",
+          "type": "list",
+          "itemType": "string",
+          "description": "The radiology accession numbers linked to the sample."
+        },
+        {
+          "name": "taking_date",
+          "type": "datetime",
+          "description": "When the sample was taken."
+        },
+        {
+          "name": "retrieved",
+          "type": "string",
+          "description": "Whether the sample was taken during a clinical procedure (operational) or how it was taken was not recorded (unknown).",
+          "categories": ["operational", "unknown"]
+        }
+      ],
+      "foreignKeys": [
+        { "fields": ["patient_id"], "reference": { "resource": "patient", "fields": ["patient_id"] } }
+      ]
+    },
+    "diagnostic_specimen": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The hospital's identifier for the specimen, shared by every row the specimen spans, such as &:2023:40063.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "The patient the specimen was taken from, filled from the patient record it was read under.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "specimen_number",
+          "type": "integer",
+          "description": "The hospital's number for the specimen."
+        },
+        {
+          "name": "year",
+          "type": "integer",
+          "description": "The year the specimen was taken."
+        },
+        {
+          "name": "material_type",
+          "type": "string",
+          "description": "The hospital's code for the kind of specimen, such as S for a surgical specimen."
+        },
+        {
+          "name": "diagnosis",
+          "type": "string",
+          "description": "The ICD-10 diagnosis the specimen was taken for, written without a dot, such as D391."
+        },
+        {
+          "name": "taking_date",
+          "type": "datetime",
+          "description": "When the specimen was taken."
+        },
+        {
+          "name": "retrieved",
+          "type": "string",
+          "description": "Whether the specimen was taken during a clinical procedure (operational) or how it was taken was not recorded (unknown).",
+          "categories": ["operational", "unknown"]
+        }
+      ],
+      "foreignKeys": [
+        { "fields": ["patient_id"], "reference": { "resource": "patient", "fields": ["patient_id"] } }
+      ]
+    }
+  }
+}
