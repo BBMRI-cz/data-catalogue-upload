@@ -1,3 +1,5 @@
+using System.Text;
+using BiobankApi.Application.Features.Extraction;
 using BiobankApi.Application.Features.Ingest;
 using BiobankApi.Web.Http;
 using BiobankApi.Web.Mapping;
@@ -23,6 +25,18 @@ internal static class AdminEndpoints
             var result = await sender.Send(new GetLatestIngestRunQuery(), cancellationToken);
             return result.Match(
                 latest => Results.Ok(IngestStatusResponseMapper.ToResponse(runner.IsRunning, latest)),
+                ErrorResults.Problem);
+        })
+        .WithTags("admin");
+
+        // The target schema this API publishes for extraction files (Frictionless Table Schema v2), exactly as
+        // embedded: what the Tool 1 student's tools read to learn every table and column an extraction
+        // file can fill. It describes columns, never patients.
+        app.MapGet("/admin/extraction/schema", async (ISender sender, CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(new GetExtractionSchemaQuery(), cancellationToken);
+            return result.Match(
+                schema => Results.Text(schema, "application/json", Encoding.UTF8),
                 ErrorResults.Problem);
         })
         .WithTags("admin");
