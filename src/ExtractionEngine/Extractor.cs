@@ -66,7 +66,8 @@ public static class Extractor
 
                 foreach (var raw in read.Value)
                 {
-                    if (Assemble(table, dataFile, raw, errors) is { } record)
+                    var record = Assemble(table, dataFile, raw, errors);
+                    if (record is not null)
                     {
                         records.Add(record);
                     }

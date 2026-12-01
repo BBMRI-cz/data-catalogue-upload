@@ -106,7 +106,8 @@ internal sealed class SchemaParser
         var schemaTables = new List<SchemaTable>();
         foreach (var table in tables.EnumerateObject())
         {
-            if (ReadTable(table.Name, table.Value, $"tables.{table.Name}", declared) is { } schemaTable)
+            var schemaTable = ReadTable(table.Name, table.Value, $"tables.{table.Name}", declared);
+            if (schemaTable is not null)
             {
                 schemaTables.Add(schemaTable);
             }
@@ -165,7 +166,8 @@ internal sealed class SchemaParser
         var index = 0;
         foreach (var field in fields.EnumerateArray())
         {
-            if (ReadField(field, $"{path}.fields[{index++}]", seen) is { } schemaField)
+            var schemaField = ReadField(field, $"{path}.fields[{index++}]", seen);
+            if (schemaField is not null)
             {
                 schemaFields.Add(schemaField);
             }
@@ -217,12 +219,12 @@ internal sealed class SchemaParser
         var required = ReadRequired(field, path);
         var categories = field.TryGetProperty("categories", out var values) ? ReadCategories(values, type, path) : [];
 
-        if (name is null || type is not { } known || (known is FieldType.List && itemType is null))
+        if (name is null || type is null || (type is FieldType.List && itemType is null))
         {
             return null;
         }
 
-        return new SchemaField(name, known, itemType, description, required, categories);
+        return new SchemaField(name, type.Value, itemType, description, required, categories);
     }
 
     private FieldType? ReadType(JsonElement field, string path)
@@ -302,7 +304,8 @@ internal sealed class SchemaParser
             return [];
         }
 
-        if (StringList(values) is not { } categories)
+        var categories = StringList(values);
+        if (categories is null)
         {
             Fail(SchemaErrorCodes.UnsupportedProperty, path, "has 'categories' that are not a non-empty list of strings; no other form is supported");
             return [];
@@ -327,7 +330,8 @@ internal sealed class SchemaParser
         var index = 0;
         foreach (var key in keys.EnumerateArray())
         {
-            if (ReadForeignKey(key, table, $"{path}.foreignKeys[{index++}]", declared) is { } foreignKey)
+            var foreignKey = ReadForeignKey(key, table, $"{path}.foreignKeys[{index++}]", declared);
+            if (foreignKey is not null)
             {
                 foreignKeys.Add(foreignKey);
             }

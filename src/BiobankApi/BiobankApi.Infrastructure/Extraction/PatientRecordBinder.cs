@@ -16,14 +16,17 @@ internal static class PatientRecordBinder
     /// <summary>The target schema table a patient is read from.</summary>
     public const string Table = "patient";
 
-    public static ErrorOr<PatientAggregate> Bind(ExtractedRecord patient) =>
-        PatientAggregate.Create(
+    public static ErrorOr<PatientAggregate> Bind(ExtractedRecord patient)
+    {
+        var sex = patient.GetString("sex");
+        return PatientAggregate.Create(
             patient.GetString("patient_id") ?? string.Empty,
             patient.GetString("biobank"),
             patient.GetBoolean("consent"),
             // The target schema's categories are the enum's names, spelled as it lists them (ExtractionSchemaPinTests).
-            patient.GetString("sex") is { } sex ? Enum.Parse<Sex>(sex, ignoreCase: true) : null,
+            sex is not null ? Enum.Parse<Sex>(sex, ignoreCase: true) : null,
             patient.GetInteger("birth_year"),
             patient.GetInteger("birth_month"),
             patient.GetList("accession_numbers"));
+    }
 }

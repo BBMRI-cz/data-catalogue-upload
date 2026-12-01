@@ -64,7 +64,8 @@ internal sealed class ExtractionFileParser
         var source = Required(document.Source, "source", path);
 
         // The form only: holding the file to the API's own version is one of the load checks still to come.
-        if (Required(document.Schema, "schema", path) is { } schema && !Regex.IsMatch(schema, @"^[^@\s]+@[1-9][0-9]*$"))
+        var schema = Required(document.Schema, "schema", path);
+        if (schema is not null && !Regex.IsMatch(schema, @"^[^@\s]+@[1-9][0-9]*$"))
         {
             Invalid(path, $"names schema '{schema}'; write it as name@version, such as {_schema.Name}@{_schema.Version}");
         }
@@ -85,7 +86,8 @@ internal sealed class ExtractionFileParser
 
         foreach (var (name, input) in inputs)
         {
-            if (ReadInput(name, input, $"inputs.{name}") is { } plan)
+            var plan = ReadInput(name, input, $"inputs.{name}");
+            if (plan is not null)
             {
                 plans.Add(name, plan);
             }
@@ -108,7 +110,8 @@ internal sealed class ExtractionFileParser
             Fail(ExtractionErrorCodes.Unsupported, path, $"names reader '{reader}'; the only reader is '{XmlReader}'");
         }
 
-        if (input.Order is { } order && order != FileNameOrder)
+        var order = input.Order;
+        if (order is not null && order != FileNameOrder)
         {
             Fail(ExtractionErrorCodes.Unsupported, path, $"names order '{order}'; the only order is '{FileNameOrder}'");
         }
@@ -161,7 +164,8 @@ internal sealed class ExtractionFileParser
 
         foreach (var (name, table) in tables)
         {
-            if (ReadTable(name, table, inputs, $"tables.{name}") is { } plan)
+            var plan = ReadTable(name, table, inputs, $"tables.{name}");
+            if (plan is not null)
             {
                 plans.Add(plan);
             }
@@ -189,7 +193,8 @@ internal sealed class ExtractionFileParser
             return null;
         }
 
-        if (schemaTable.ForeignKeys.FirstOrDefault(key => key.ReferencedTable != name) is { } parent)
+        var parent = schemaTable.ForeignKeys.FirstOrDefault(key => key.ReferencedTable != name);
+        if (parent is not null)
         {
             Fail(ExtractionErrorCodes.Unsupported, path, $"is read under its parent table '{parent.ReferencedTable}'; the engine reads only top-level tables so far");
             return null;
@@ -197,7 +202,8 @@ internal sealed class ExtractionFileParser
 
         InputPlan? input = null;
         string? recordPath = null;
-        if (table.Record is not { } record)
+        var record = table.Record;
+        if (record is null)
         {
             Invalid(path, "needs a 'record' naming its input and path");
         }
@@ -219,7 +225,8 @@ internal sealed class ExtractionFileParser
         var columns = new List<ColumnPlan>();
         foreach (var (column, line) in table.Columns ?? [])
         {
-            if (ReadLine(schemaTable, column, line, input, $"{path}.columns.{column}") is { } plan)
+            var plan = ReadLine(schemaTable, column, line, input, $"{path}.columns.{column}");
+            if (plan is not null)
             {
                 columns.Add(plan);
             }
@@ -261,7 +268,8 @@ internal sealed class ExtractionFileParser
         }
 
         Regex? match = null;
-        if (line.Match is { } pattern)
+        var pattern = line.Match;
+        if (pattern is not null)
         {
             try
             {

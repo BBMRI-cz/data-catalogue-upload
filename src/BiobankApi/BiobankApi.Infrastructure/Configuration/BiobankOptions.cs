@@ -38,7 +38,8 @@ public sealed class BiobankOptions
     {
         var defaults = new BiobankOptions();
         var source = ParseSource(configuration["BIOBANK_SOURCE"]);
-        var extractionFile = configuration["BIOBANK_EXTRACTION_FILE"] is { } path && !string.IsNullOrWhiteSpace(path) ? path.Trim() : null;
+        var extractionPath = configuration["BIOBANK_EXTRACTION_FILE"];
+        var extractionFile = string.IsNullOrWhiteSpace(extractionPath) ? null : extractionPath.Trim();
         if (source is BiobankSource.Extraction && extractionFile is null)
         {
             throw new InvalidOperationException(

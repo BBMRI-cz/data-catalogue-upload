@@ -30,7 +30,8 @@ internal static class ValueDecoder
                     return item.Errors;
                 }
 
-                if (item.Value is { } text)
+                var text = item.Value;
+                if (text is not null)
                 {
                     items.Add(text);
                 }
@@ -50,7 +51,8 @@ internal static class ValueDecoder
             return narrowed.Errors;
         }
 
-        return narrowed.Value is { } value ? DecodeType(column.Field, value) : (object?)null;
+        var value = narrowed.Value;
+        return value is not null ? DecodeType(column.Field, value) : (object?)null;
     }
 
     // Steps 1-3: trim (empty is null), null_values, match.
@@ -62,7 +64,8 @@ internal static class ValueDecoder
             return (string?)null;
         }
 
-        if (column.Match is not { } pattern)
+        var pattern = column.Match;
+        if (pattern is null)
         {
             return text;
         }
@@ -96,7 +99,8 @@ internal static class ValueDecoder
                 return text;
 
             case FieldType.String:
-                return field.Categories.FirstOrDefault(category => string.Equals(category, text, StringComparison.OrdinalIgnoreCase)) is { } listed
+                var listed = field.Categories.FirstOrDefault(category => string.Equals(category, text, StringComparison.OrdinalIgnoreCase));
+                return listed is not null
                     ? listed
                     : Fail($"'{text}' is not one of {string.Join(", ", field.Categories)}");
 
