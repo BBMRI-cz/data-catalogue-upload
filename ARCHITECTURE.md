@@ -108,6 +108,35 @@ flowchart TD
 
 The ports in `Uploader.Application/Abstractions` (`ISourceDataGateway`, `ICatalogueGateway`, `ISyncStateRepository`, `ISyncRunRepository`, `IUnmappedValueRepository`, `IPseudonymMap`, `IMappingTable`) are interfaces. Infrastructure provides concrete implementations, and `Uploader.Host` wires them together from environment variables. Planning is a domain service (`ISyncPlanner`).
 
+## Shared code: the extraction engine
+
+The services share no project: each owns its domain, its DDD base types and its persistence, and
+reaches the others only over HTTP. There is one exception, `src/ExtractionEngine`, the shared
+**extraction engine** (#131). Reading a data file the way an approved extraction file says is the same
+work for biobank_api, sequencing_api and the future WSI and radiology APIs, so it is written once. The
+exception holds because the engine is shaped so it cannot couple the services:
+
+- **No domain.** It knows tables, columns, types and keys, never patients, samples or runs. Each API
+  turns the engine's records into its own aggregates through its own `Create(...)` factories.
+- **Referenced only from an API's Infrastructure**, behind that API's own ports - for biobank_api,
+  `BiobankApi.Infrastructure`. No Domain, Application or host project references it: the host gets it
+  only transitively, to run it, and its code reaches the engine only through those ports.
+- **ErrorOr is its only dependency** - no EF Core, ASP.NET, Mediator or service.
+
+```mermaid
+flowchart LR
+    subgraph biobank [biobank_api]
+        BWeb["Web"] --> BInfra["Infrastructure"] --> BApp["Application"] --> BDom["Domain"]
+    end
+    Engine["ExtractionEngine (no domain)"]
+    BInfra --> Engine
+```
+
+So far the engine parses the *target schema* each API publishes - its tables and columns in Frictionless
+Table Schema v2 - and biobank_api serves its own at `GET /admin/extraction/schema`. Reading data through an
+extraction file comes next; until it does, biobank_api reads its exports with the XML reader as before.
+[`docs/extraction.md`](docs/extraction.md) covers the engine and the target schema format.
+
 ## Sync flow
 
 ```mermaid

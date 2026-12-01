@@ -1,20 +1,22 @@
 ---
 name: testing
-description: Test conventions for the data-catalogue-upload .NET solution. Use when writing, running, or fixing tests in the test projects under tests/ (unit + integration per service) - unit-testing domain aggregates/factories, the FingerprintSyncPlanner, the uploader's source mappers and the sync handler with hand-written fakes; integration-testing EF Core repositories against in-memory SQLite (the SqliteDatabase helper), source contracts against a recorded response, and all three hosts with WebApplicationFactory<Program> - including the background POST /admin/sync and /admin/ingest triggers (held sources, polling GET, a SQLite file per host). xUnit, plain Assert, no mocking libraries.
+description: Test conventions for the data-catalogue-upload .NET solution. Use when writing, running, or fixing tests in the test projects under tests/ (unit + integration per service, plus the shared extraction engine's unit tests) - unit-testing domain aggregates/factories, the FingerprintSyncPlanner, the uploader's source mappers and the sync handler with hand-written fakes; integration-testing EF Core repositories against in-memory SQLite (the SqliteDatabase helper), source contracts against a recorded response, and all three hosts with WebApplicationFactory<Program> - including the background POST /admin/sync and /admin/ingest triggers (held sources, polling GET, a SQLite file per host). xUnit, plain Assert, no mocking libraries.
 ---
 
 # Testing (data-catalogue-upload)
 
-Tests live under `tests/`, two projects per service - **unit** and **integration**:
+Tests live under `tests/`, two projects per service - **unit** and **integration** - plus one for the shared
+extraction engine and one for the training seeder:
 
 ```
 tests/
-├── BiobankApi.UnitTests             DomainModelsTests (aggregates/factories), XmlPatientReaderTests (pure XML->domain)
-├── BiobankApi.IntegrationTests      ApiTests, AdminEndpointTests, ScheduledIngestTests, IngestRunRepositoryTests, IngestStatusResponseMapperTests, RepositoryTests, MapperTests, XmlValueReaderTests, XmlExportParserTests
+├── BiobankApi.UnitTests             DomainModelsTests (aggregates/factories), XmlPatientReaderTests (pure XML->domain), BiobankExtractionSchemaTests (the embedded target schema loads; a broken one throws)
+├── BiobankApi.IntegrationTests      ApiTests, AdminEndpointTests, ExtractionSchemaEndpointTests, ExtractionSchemaPinTests, ScheduledIngestTests, IngestRunRepositoryTests, IngestStatusResponseMapperTests, RepositoryTests, MapperTests, XmlValueReaderTests, XmlExportParserTests
 ├── SequencingApi.UnitTests          DomainModelsTests, NormalizationTests (aggregates/factories), Mmci*Tests (pure source parsers)
 ├── SequencingApi.IntegrationTests   ApiTests, SequencingEndpointTests, AdminEndpointTests, ScheduledIngestTests, IngestRunRepositoryTests, IngestStatusResponseMapperTests, RepositoryTests, MapperTests, StatsReaderTests, MmciSequencingDataSourceTests, IngestEndToEndTests
 ├── Uploader.UnitTests               FingerprintSyncPlannerTests, FingerprintTests, CataloguePatientMapperTests, CatalogueSampleMapperTests, CatalogueSequencingMapperTests, UploaderMapperTests, UploaderMapperFieldParityTests, BiobankMappingTests, SequencingMappingTests, RunCatalogueSyncHandlerTests, TermResolutionTests, UnmappedListTests, RuleMappingTableTests
 ├── Uploader.IntegrationTests        Emx2CatalogueGatewayTests, SyncStateRepositoryTests, SyncStateMappersTests, SyncRunRepositoryTests, UnmappedValueRepositoryTests, MigrationTests, AdminSyncEndpointTests, AdminOntologyEndpointTests, ScheduledSyncTests, SyncStatusResponseMapperTests, UnmappedValuesResponseMapperTests, BiobankFetchTests, BiobankContractParityTests, SequencingFetchTests, SequencingContractParityTests
+├── ExtractionEngine.UnitTests       TargetSchemaTests (the target schema parser: every type, key and load error, from inline JSON), EngineDependencyTests (ErrorOr is its only dependency)
 └── TrainingSeeder.IntegrationTests  TrainingSeederTests (the seeder through both APIs' repositories on SQLite: edge cases, same rows per seed, non-empty DB left alone, migrations match the model), PredictiveNumberTests, SeedSettingsTests
 ```
 

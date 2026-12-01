@@ -6,6 +6,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BiobankApi.Application\BiobankApi.Application.csproj" />
+    <!-- The shared extraction engine: a library without a domain, referenced only from an API's
+         Infrastructure (the one exception to "no shared project between the services"). -->
+    <ProjectReference Include="..\..\ExtractionEngine\ExtractionEngine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The target schema this API publishes for extraction files, served as is at GET /admin/extraction/schema. -->
+    <EmbeddedResource Include="Extraction\biobank-api.schema.json" LogicalName="biobank-api.schema.json" />
   </ItemGroup>
 
   <ItemGroup>

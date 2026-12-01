@@ -8,6 +8,7 @@ services it reads from. The solution is [`DataCatalogueUpload.slnx`](DataCatalog
 | uploader | [`src/Uploader`](src/Uploader) | Sync service: on an in-process Quartz schedule (and on demand), aggregates per-patient data from the source APIs and saves it into a MOLGENIS EMX2 catalogue. |
 | biobank_api | [`src/BiobankApi`](src/BiobankApi) | Source API service: parses biobank XML exports and serves the patient/sample/clinical endpoints the uploader consumes. |
 | sequencing_api | [`src/SequencingApi`](src/SequencingApi) | Source API service for sequencing data (domain model landed; persistence and endpoints land with #55/#58). Same Clean Architecture layering and in-process Quartz ingestion as biobank_api. |
+| extraction engine | [`src/ExtractionEngine`](src/ExtractionEngine) | Not a service: the shared library that reads a source the way an extraction file says, against the target schema an API publishes. Today it parses target schemas; biobank_api serves its own at `GET /admin/extraction/schema`. No domain, referenced only from an API's Infrastructure. |
 
 Each service is its own set of projects (Domain / Application / Infrastructure / host) following
 **Clean Architecture + DDD**: a rich domain with aggregates and domain services that enforce their
@@ -34,6 +35,7 @@ RUN_MIGRATIONS=true POSTGRES_PORT=5433 \
 # start an ingest on the running API (also runs weekly via the Quartz schedule), then check on it
 curl -X POST http://localhost:8001/admin/ingest     # 202: started in the background
 curl http://localhost:8001/admin/ingest             # {"running": ..., "last_run": {...}}
+curl http://localhost:8001/admin/extraction/schema  # its target schema: the columns it stores, in Table Schema v2
 
 # point the sync service at a catalogue: copy .env.example to .env and fill in CATALOGUE_TOKEN
 cp .env.example .env
@@ -49,7 +51,8 @@ curl http://localhost:8003/admin/ontology/unmapped  # values no ontology term wa
 See [`DEVELOPMENT.md`](DEVELOPMENT.md) for full setup, [`ARCHITECTURE.md`](ARCHITECTURE.md) for the
 design, [`docs/catalogue-api-contract.md`](docs/catalogue-api-contract.md) for what the catalogue
 accepts, [`docs/ontology-mapping.md`](docs/ontology-mapping.md) for how a source value becomes one
-of its ontology terms, and [`docs/patient-data-report.md`](docs/patient-data-report.md) for the
+of its ontology terms, [`docs/extraction.md`](docs/extraction.md) for the extraction engine and the
+schema an API publishes, and [`docs/patient-data-report.md`](docs/patient-data-report.md) for the
 biobank XML format.
 
 There is one compose file per stack — `compose.biobank.yml`, `compose.sequencing.yml` and

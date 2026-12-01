@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The shared extraction engine (#131): reads a source's data files the way an extraction file says,
+    against the target schema an API publishes. A library without a domain, referenced only from an API's
+    Infrastructure - the one deliberate exception to "no shared project between the services". Keep it
+    free of EF Core, ASP.NET, Mediator and every service: ErrorOr is its only dependency.
+  -->
+  <PropertyGroup>
+    <RootNamespace>ExtractionEngine</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ErrorOr" />
+  </ItemGroup>
+
+</Project>

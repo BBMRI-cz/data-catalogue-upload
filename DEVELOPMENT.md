@@ -110,6 +110,7 @@ RUN_MIGRATIONS=true POSTGRES_PORT=5433 dotnet run --project src/BiobankApi/Bioba
 # start biobank ingestion on the running API (also runs weekly via Quartz), then check on it
 curl -X POST http://localhost:8001/admin/ingest    # 202 started, 409 one is already running
 curl http://localhost:8001/admin/ingest            # {"running": false, "last_run": {"ingested": ..., "errors": [...]}}
+curl http://localhost:8001/admin/extraction/schema # {"name": "biobank-api", "version": 1, "tables": {...}}
 
 # sequencing API server (http://localhost:8002)
 RUN_MIGRATIONS=true POSTGRES_PORT=5434 dotnet run --project src/SequencingApi/SequencingApi.Web
@@ -128,7 +129,8 @@ latest run - `finished_at` null with `running` false means it was cut short (a c
 and `failure` says why a run could not do anything at all. `GET /admin/ontology/unmapped` serves the
 values the runs could not fill an ontology field from, read from the uploader's `unmapped_value`
 table, so it answers without a run; [`docs/ontology-mapping.md`](docs/ontology-mapping.md) covers
-how a run writes it.
+how a run writes it. `GET /admin/extraction/schema` serves the target schema biobank_api publishes
+for extraction files, the embedded file byte for byte - see [`docs/extraction.md`](docs/extraction.md).
 
 ## Tests
 
@@ -137,6 +139,8 @@ how a run writes it.
   hosts are exercised end-to-end with `WebApplicationFactory<Program>`, over a throwaway SQLite file
   (a run happens in the background while the test polls, which one in-memory connection cannot
   serve).
+- `ExtractionEngine.UnitTests` - the shared extraction engine's target schema parser over schemas
+  held in memory: every supported type and key, and every load error.
 - `TrainingSeeder.IntegrationTests` - the training seeder against SQLite through both services' real
   repositories: every record valid, the same rows for the same seed, a non-empty database left alone,
   and the migrations in step with the model the seeder writes through.
