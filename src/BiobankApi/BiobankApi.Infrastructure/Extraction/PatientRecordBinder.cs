@@ -47,9 +47,8 @@ internal static class PatientRecordBinder
             }
         }
 
-        foreach (var record in patient.Children.Where(child => child.Table == "genome_sample"))
+        foreach (var genome in patient.Children.Where(child => child.Table == "genome_sample").Select(BindGenome))
         {
-            var genome = BindGenome(record);
             if (genome.IsError)
             {
                 errors.AddRange(genome.Errors);
