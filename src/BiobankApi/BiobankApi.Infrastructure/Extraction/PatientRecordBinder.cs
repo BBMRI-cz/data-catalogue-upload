@@ -35,9 +35,8 @@ internal static class PatientRecordBinder
             }
         }
 
-        foreach (var record in patient.Children.Where(child => child.Table == "serum_sample"))
+        foreach (var serum in patient.Children.Where(child => child.Table == "serum_sample").Select(BindSerum))
         {
-            var serum = BindSerum(record);
             if (serum.IsError)
             {
                 errors.AddRange(serum.Errors);
