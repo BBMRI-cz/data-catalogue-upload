@@ -11,12 +11,22 @@ The work is tracked in #131. This document grows with it, and is the reference f
 tools (the LLM that proposes an extraction file and the tool a human approves it in) must produce. So
 far it covers:
 
-- [The engine](#the-engine) - the shared library and where it may be used.
+- [The engine](#the-engine) - the shared library, its one entry point and where it may be used.
 - [The target schema](#the-target-schema) - what an API publishes about the columns it stores.
+- [The extraction file](#the-extraction-file) - how a source is read: its inputs, its tables and a line
+  per column.
+- [The `xml` reader](#the-xml-reader) - records and values as XPaths.
+- [Decoding](#decoding) - how selected text becomes a column's value, and when it fails its record.
+- [What an extraction returns](#what-an-extraction-returns) - records, per-record errors, and the errors
+  that stop it.
+- [Choosing the reader](#choosing-the-reader) - `BIOBANK_SOURCE`, and what biobank_api does with the
+  records.
+- [MMCI's extraction file](#mmcis-extraction-file) - the hand-written file for MMCI's weekly exports.
 
-The extraction file format, decoding, repeats, the gap list, choosing the reader and the parity run
-come with the tickets that build them. Until then biobank_api reads its exports with the XML reader
-exactly as before.
+The engine reads top-level tables only - for biobank_api, the patient header. Child tables (samples and
+specimens), patients repeating across data files, the extraction file's load checks, the gap list and
+the parity run come with the tickets that build them (#135 to #139). Until then biobank_api reads its
+exports with the XML reader unless `BIOBANK_SOURCE` says otherwise, and production keeps the default.
 
 ## The engine
 
@@ -32,9 +42,25 @@ the services", and the exception is narrow:
 - **Its only dependency is ErrorOr**, through central package management. No EF Core, no ASP.NET, no
   Mediator, and no reference to any service. `EngineDependencyTests` fails the build if that changes.
 
-For now the engine parses target schemas and nothing else. Its public surface is `TargetSchema.Parse`
-and the read-only model it returns (`TargetSchema`, `SchemaTable`, `SchemaField`, `SchemaForeignKey`,
-`FieldType`); the parser behind it is internal.
+The engine has **one entry point**, `Extractor.Extract(file, schema, dataDirectory, cancellationToken)`.
+It takes a loaded extraction file, the API's target schema and the directory the data files sit in, and
+returns `ErrorOr<ExtractionResult>` - the top-level records as trees, the records that failed, and the
+extraction file's hash and source ([What an extraction returns](#what-an-extraction-returns)). Its public
+surface is that entry point, what it takes and returns, the file port that supplies the extraction file,
+and the target schema parser:
+
+| Public type | What it is |
+|-------------|------------|
+| `Extractor` | The entry point, `Extract`. |
+| `ExtractionFile` | A loaded extraction file: its text and the sha256 of its bytes, built only by `ExtractionFile.FromBytes`, so the hash always belongs to the text. |
+| `IExtractionFileProvider` | **The file port**: where an API gets the extraction file, loaded once per ingest. `Load()` returns the file or why it cannot be had. |
+| `ExtractionFileOnDisk` | The port's stand-in until the approval tool exists: the file at a path on disk. |
+| `ExtractionResult`, `ExtractedRecord`, `RecordError` | What `Extract` returns. |
+| `TargetSchema` (`Parse`), `SchemaTable`, `SchemaField`, `SchemaForeignKey`, `FieldType` | The target schema and its parser. |
+
+Everything else - the extraction file parser, the readers, decoding - is `internal`, and
+`EngineSurfaceTests` fails the build if a type is made public by accident. Its core is pure: only the
+file port's stand-in and the readers touch the disk.
 
 ## The target schema
 
@@ -114,7 +140,7 @@ added.
 | field | `itemType` | A `list`'s item type; only `string`, which is also the standard's default. |
 | field | `description` | One sentence saying what the column holds. |
 | field | `constraints.required` | `true` when a row cannot leave the column empty. `required` is the only constraint read. |
-| field | `categories` | On a `string` only: the values the column allows, as a non-empty list of strings. Decoding, which comes with the extraction file, will accept a listed value regardless of case. |
+| field | `categories` | On a `string` only: the values the column allows, as a non-empty list of strings. [Decoding](#decoding) accepts a listed value regardless of case, and keeps it as the target schema spells it. |
 
 ### Types
 
@@ -169,8 +195,8 @@ It has five tables:
   and so is `ingest_run`, which records what an ingest did rather than what a source holds.
 - **The sample and specimen tables have no primary key**, because one sample id spans several rows -
   one per biopsy × predictive number.
-- **The child tables' `patient_id` is the foreign key to their patient.** The engine fills it from the
-  patient record a sample was read under, so an extraction file never maps it.
+- **The child tables' `patient_id` is the foreign key to their patient.** The engine will fill it from
+  the patient record a sample was read under (#135), so an extraction file never maps it.
 - **`sex` and `retrieved` carry `categories`** that mirror the domain enums `Sex` (`male`, `female`) and
   `Retrieved` (`operational`, `unknown`).
 - **A column is `required` exactly when the database cannot leave it empty**: `patient_id`, and each
@@ -180,3 +206,221 @@ It has five tables:
 column by name and type, the keys, `required` and the categories. A column added, renamed, retyped or
 made optional fails there until the target schema says so too - change the target schema in the same
 pull request, and bump its version.
+
+## The extraction file
+
+An extraction file says how one source is read: which data files, and for each target schema column
+where its value comes from and how the source spells it. **It never holds data**, so it is reviewed once
+per source, and the same files always give the same records. It is JSON:
+
+```json
+{
+  "source": "mmci",
+  "schema": "biobank-api@1",
+  "inputs": {
+    "exports": {
+      "reader": "xml",
+      "files": "*.xml",
+      "order": "file-name",
+      "namespaces": { "bbm": "http://www.bbmri.cz/schemas/biobank/data" }
+    }
+  },
+  "tables": {
+    "patient": {
+      "record": { "input": "exports", "path": "/bbm:patient" },
+      "columns": {
+        "patient_id": { "decision": "mapped", "select": "@id", "about": "The id attribute of <patient>." },
+        "birth_month": { "decision": "mapped", "select": "@month", "match": "^(?:--)?([+-]?[0-9]+)$" },
+        "accession_numbers": { "decision": "mapped", "select": "bbm:AccessionNumbers/bbm:Number" }
+      }
+    }
+  }
+}
+```
+
+| Field | Holds |
+|-------|-------|
+| `source` | The source the file reads, such as `mmci`. The result carries it, for the run log to say where records came from (#138). |
+| `schema` | The target schema the file was written for, as `name@version` (`biobank-api@1`). |
+| `inputs` | A map from an input's name to how its data files are found and read: `{reader, files, order, namespaces}`. |
+| `tables` | A map from a target schema table to how its records are read: `{record, columns}`. |
+
+### Inputs
+
+| Field | Holds |
+|-------|-------|
+| `reader` | The reader that reads the input's data files. Only `xml` exists ([The `xml` reader](#the-xml-reader)); each other reader comes with the first source that needs it. |
+| `files` | A glob relative to the data directory - the API's own setting, never a path in the file, so one extraction file works on every host. Directories are separated by `/`; `*` and `?` are the wildcards, in the file name only (`exports/*.xml`, not `*/data.xml`); a glob may not be absolute or hold `.`, `..` or an empty segment. Files are matched regardless of case (MMCI's are `.XML` on the biobank host) and not in subdirectories. |
+| `order` | The order the data files are read in. The only order, and the default, is `file-name`: by path relative to the data directory, compared ordinally. MMCI's file names begin with the export date, so this is oldest first. |
+| `namespaces` | The prefixes the input's XPaths use, as a map from prefix to namespace URI. XPath 1.0 has no default namespace, so an export in one still needs a prefix: `bbm:patient`, not `patient`. |
+
+### Tables
+
+`tables` maps a target schema table to:
+
+- `record` - where its records are: `input` names the input, and `path` is an XPath in the input's data
+  files. Each element it matches is one record.
+- `columns` - a **line** per column.
+
+Only top-level tables are read so far: a table with a foreign key to another table (biobank-api's samples
+and specimens) is refused until child tables come (#135).
+
+### Lines
+
+Each line is one column's decision:
+
+| `decision` | Meaning | Other fields |
+|------------|---------|--------------|
+| `mapped` | The source has the value, and the line says where. | `select` (required): an XPath relative to the record. `null_values` (optional): placeholders that mean "no value", such as `["-"]`. `match` (optional): a regular expression that narrows the value ([Decoding](#decoding)). |
+| `no_source` | The source has no such value. The column is left empty. | none |
+
+Any line may carry `about`, one sentence telling a reviewer where the value comes from. The engine ignores
+it. A column with no line at all is *undecided*, which is not the same as `no_source`: it is also left
+empty, and the gap list will name it (#138).
+
+### What the engine checks so far
+
+When the file loads, the engine checks what it needs to read at all, and reports every problem at once,
+each with the path to where it sits (`tables.patient.columns.sex`): JSON that parses, `source`, a
+`schema` of the form `name@version`, `inputs` and `tables` that are there, a reader and an order it has,
+a usable `files` glob, tables and columns the target schema has, a `record` naming a declared input, a
+`decision` that is `mapped` or `no_source`, `select`s that compile as XPaths with their prefixes declared,
+and `match`es that compile as regular expressions. A property it does not read is ignored. The full load
+checks - the extraction file's JSON Schema, `schema` matching the API's version, required columns mapped,
+hints that fit their column - come with #137.
+
+## The `xml` reader
+
+The `xml` reader reads each data file as one XML document:
+
+- **A record is each element the table's `record.path` matches**, an XPath 1.0 over the whole document
+  (`/bbm:patient`). A file can hold any number of records, including none.
+- **A value is what the line's `select` matches**, an XPath relative to the record: an attribute
+  (`@id`), a child element (`bbm:materialType`), a deeper path (`bbm:AccessionNumbers/bbm:Number`) or
+  anything else XPath 1.0 selects. An element's value is its text.
+- **Several matching nodes fill a `list` column with all of them, and any other column with the first.**
+  No match leaves the column empty.
+- Prefixes resolve against the input's `namespaces`.
+
+A data file that is not well-formed XML fails as a whole: it is one [record error](#what-an-extraction-returns)
+naming the file, with the parser's message as the reason, and the other files are read on.
+
+## Decoding
+
+The text a line selects becomes its column's value in four steps, in this order:
+
+1. **Trim** surrounding whitespace. An empty value is null.
+2. **`null_values`**: a value listed there (compared exactly, after trimming) is null.
+3. **`match`**: a .NET regular expression, matched anywhere in the value unless anchored. The first
+   capture group is kept, or the whole match when the pattern has no group; keeping nothing leaves no
+   value. A value it does not match fails.
+4. **The column's type**:
+
+| Type | Accepts | Becomes |
+|------|---------|---------|
+| `string` | Anything, kept as spelled (inner whitespace too). | a `string` |
+| `string` with `categories` | A listed value in any case: `Male` and `MALE` are `male`. Anything else fails. | the value as the target schema lists it |
+| `integer` | A whole number in invariant culture, with an optional sign: `42`, `+42`, `-3`. Not `4.0`, `1,000` or one past 32 bits. | an `int` |
+| `boolean` | `true` or `false`, in any case. | a `bool` |
+| `date` | A date, parsed as biobank_api's XML reader has always parsed a date and time (.NET's lenient invariant-culture parse), then refused if it carries a time of day - a rule the XML reader never needed, having no date-only column. | a `DateOnly` |
+| `datetime` | A date with or without a time of day, parsed the same way; a date alone is midnight. An offset (`Z`, `+01:00`) is converted to the host's local time, as the XML reader does. | a `DateTime` |
+| `list` | Each selected node goes through steps 1-3 on its own; empty and null items are dropped. | a list of strings, empty when nothing is left |
+
+A null value skips step 4: the column is empty. **There are no value maps**: nothing in an extraction
+file can change what a value means, so a source that spells sex `M` cannot be read into `male` - that
+translation is the uploader's (Tool 2's) job, not the source API's.
+
+**A value that fails to decode fails its whole top-level record.** None of the record's values are
+returned, and the failure names the data file, the column and why: `'M' is not one of male, female`,
+`'July' does not match ^(?:--)?([+-]?[0-9]+)$`, `'4.0' is not an integer`.
+
+## What an extraction returns
+
+`Extractor.Extract` returns an `ExtractionResult`:
+
+- **`Records`** - the top-level records that decoded, as trees: each `ExtractedRecord` has its `Table`,
+  its `DataFile` (relative to the data directory), `Values` holding every column of the table by name,
+  and its `Children` (none until child tables come). A column the file has no line for, or a `no_source`
+  one, is null - or an empty list. Typed getters (`GetString`, `GetInteger`, `GetBoolean`, `GetDate`,
+  `GetDateTime`, `GetList`) read a value back.
+- **`Errors`** - one `RecordError` per top-level record that failed: the `DataFile`, the `Column` whose
+  value failed, and the `Reason`. `Column` is null when the failure is not one column's - a file that is
+  not XML, or several columns failing at once, whose reason then names each (`sex: ...; age: ...`).
+- **`Source`** and **`FileHash`** - the extraction file's `source` and the sha256 of its bytes.
+
+It returns an **error** instead - and nothing has been read - only when the extraction cannot run at all:
+an extraction file that cannot be had or used, or data files that are not there, which is what the XML
+reader treats as a failed ingest (a missing export directory, no exports in it):
+
+| Code | Raised for |
+|------|------------|
+| `ExtractionFile.Missing` | The file port's stand-in: no file at the configured path. |
+| `ExtractionFile.Unreadable` | The file port's stand-in: the file is there but cannot be read. |
+| `ExtractionFile.InvalidJson` | Text that is not JSON, a value of the wrong JSON type, or an object that repeats a property. |
+| `ExtractionFile.Invalid` | A missing or malformed `source`, `schema`, `inputs`, `reader`, `files`, `namespaces` entry, `tables`, `record` (its `input` or `path`) or `select`; a `record` naming an input the file does not declare; or a `decision` other than `mapped` or `no_source`. |
+| `ExtractionFile.Unsupported` | A reader or order the engine does not have, or a child table. |
+| `ExtractionFile.UnknownTable`, `ExtractionFile.UnknownColumn` | A table or column the target schema does not have. |
+| `ExtractionFile.InvalidSelector` | An XPath that does not compile, or uses a prefix its input does not declare. |
+| `ExtractionFile.InvalidMatch` | A `match` that is not a regular expression. |
+| `Extraction.InputDirectoryMissing` | An input's directory - the data directory, or the directory part of its `files` - does not exist. |
+| `Extraction.NoDataFiles` | No data file matches an input's `files`. |
+
+Every input's data files are found before any is read, so a missing directory never leaves a run half
+done.
+
+## Choosing the reader
+
+biobank_api reads its exports through one `IPatientExportSource`, chosen when the host starts:
+
+| Setting | Meaning |
+|---------|---------|
+| `BIOBANK_SOURCE` | `xml` (the default) for today's XML reader, `extraction` for the engine. Any other value stops the host at startup. |
+| `BIOBANK_EXTRACTION_FILE` | The path of the extraction file the engine runs. `BIOBANK_SOURCE=extraction` without it stops the host at startup, so a misconfigured deployment never runs an ingest. |
+| `BIOBANK_DATA_PATH` | The data directory holding the exports. The XML reader reads it; under the engine the extraction file's `files` globs resolve against it. |
+
+```bash
+BIOBANK_SOURCE=extraction \
+BIOBANK_EXTRACTION_FILE=extraction-files/mmci.json \
+BIOBANK_DATA_PATH=data/exports \
+  dotnet run --project src/BiobankApi/BiobankApi.Web
+```
+
+Under `extraction`, `ExtractionPatientSource` is registered behind the unchanged port. Each ingest it:
+
+1. **Loads the extraction file** once, through the file port (`ExtractionFileOnDisk`). A configured file
+   that is missing fails the ingest, and `GET /admin/ingest` shows why: `"failure": "extraction file not
+   found: <path>"`. So does any other error `Extract` returns - the first of them, when an extraction file
+   has several problems; recording them all comes with the load checks (#137).
+2. **Runs the engine** over the export directory against biobank_api's embedded target schema.
+3. **Binds each `patient` record** through `PatientAggregate.Create(...)` (`PatientRecordBinder`), exactly
+   as `XmlPatientReader` calls it, so a patient the domain refuses fails with the same reason.
+4. **Reports each failure** as an `ExportParseError` whose `source` is `extraction:<export path>`, whose
+   `reference` is the data file - as the XML reader reports one - and whose `reason` is
+   `column: reason` when one column failed (`sex: 'X' is not one of male, female`).
+
+**So far it reads the patient header only**: no samples or specimens (#135), and a patient who recurs in
+several weekly files is read once per file rather than folded with the export history (#136). That is
+why `xml` stays the default; switching is a later issue, gated on the parity run (#139).
+
+## MMCI's extraction file
+
+MMCI's extraction file is [`extraction-files/mmci.json`](../extraction-files/mmci.json), in the top-level
+folder for extraction files. It is written by hand, standing in for the LLM and approval tools until they
+exist, and reviewed through pull requests. It has one input, `exports` - every `*.xml` file in the export
+directory, by file name, in the `http://www.bbmri.cz/schemas/biobank/data` namespace as `bbm` - and lines
+for the `patient` table:
+
+| Column | Line |
+|--------|------|
+| `patient_id`, `biobank`, `consent`, `sex`, `birth_year` | The `id`, `biobank`, `consent`, `sex` and `year` attributes of `<patient>`. |
+| `birth_month` | The `month` attribute, an `xs:gMonth` written `--MM`. `match` `^(?:--)?([+-]?[0-9]+)$` drops the leading `--` and keeps the number after it - as the XML reader always has, a bare `7` included - leaving the range (1-12) to the domain. |
+| `accession_numbers` | Each `<Number>` in the `<AccessionNumbers>` directly under `<patient>`. |
+
+`ExtractionPatientSourceTests` runs it over the recorded test exports and checks that every patient's
+header is the one the XML reader gives, that each spelling of a birth month reads as the XML reader reads
+it, and that a malformed export and a patient the domain refuses are reported against the same file with
+the same reason.
+
+One difference is known: a data file in which `/bbm:patient` matches nothing - a renamed root element or
+namespace - gives no record and no error, where the XML reader would still read the root's attributes. The
+parity run (#139) compares both readers over the real archive, and is where such a file would show.

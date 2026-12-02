@@ -1,0 +1,25 @@
+namespace ExtractionEngine;
+
+/// <summary>
+/// What an extraction read: the top-level records that decoded, the records that did not, and which
+/// extraction file produced them.
+/// </summary>
+/// <param name="Source">The extraction file's <c>source</c>: which source the records came from.</param>
+/// <param name="FileHash">The sha256 of the extraction file that was run.</param>
+/// <param name="Records">The top-level records, in the order the data files and their elements came.</param>
+/// <param name="Errors">One error per top-level record that failed; none of its values is in <see cref="Records"/>.</param>
+public sealed record ExtractionResult(
+    string Source,
+    string FileHash,
+    IReadOnlyList<ExtractedRecord> Records,
+    IReadOnlyList<RecordError> Errors);
+
+/// <summary>
+/// A top-level record that failed, and with it everything read under it: a value that did not decode,
+/// or a data file that could not be read at all.
+/// </summary>
+/// <param name="DataFile">The data file, relative to the data directory.</param>
+/// <param name="Column">The column whose value failed; null when the failure is not one column's - a data
+/// file that does not parse, or several columns failing at once, which <paramref name="Reason"/> then names.</param>
+/// <param name="Reason">Why it failed.</param>
+public sealed record RecordError(string DataFile, string? Column, string Reason);

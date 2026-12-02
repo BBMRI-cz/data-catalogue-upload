@@ -1,0 +1,40 @@
+using System.Text.RegularExpressions;
+using System.Xml;
+using ExtractionEngine.Schema;
+
+namespace ExtractionEngine.Files;
+
+/// <summary>An extraction file as the engine runs it: parsed, and tied to the target schema's tables and columns.</summary>
+/// <param name="Source">The source the extraction file reads.</param>
+/// <param name="Inputs">The inputs, each a set of data files one reader reads.</param>
+/// <param name="Tables">The top-level tables the file maps, each read from one input.</param>
+internal sealed record ExtractionPlan(string Source, IReadOnlyList<InputPlan> Inputs, IReadOnlyList<TablePlan> Tables);
+
+/// <summary>One input: the data files its <c>files</c> glob matches, read by the <c>xml</c> reader.</summary>
+/// <param name="Directory">The glob's directory, relative to the data directory; empty for the data directory itself.</param>
+/// <param name="FilePattern">The glob's file name, with <c>*</c> and <c>?</c> as its only wildcards.</param>
+/// <param name="Namespaces">The prefixes the input's XPaths use.</param>
+internal sealed record InputPlan(
+    string Name,
+    string Glob,
+    string Directory,
+    string FilePattern,
+    XmlNamespaceManager Namespaces);
+
+/// <summary>A top-level table: a record for each element <see cref="RecordPath"/> matches in each data file of <see cref="Input"/>.</summary>
+/// <param name="Columns">The <c>mapped</c> lines; every other column of the table is left empty.</param>
+internal sealed record TablePlan(
+    SchemaTable Table,
+    InputPlan Input,
+    string RecordPath,
+    IReadOnlyList<ColumnPlan> Columns);
+
+/// <summary>A <c>mapped</c> line: where its column's value comes from and how the source spells it.</summary>
+/// <param name="Select">An XPath relative to the record.</param>
+/// <param name="NullValues">Placeholders that mean "no value".</param>
+/// <param name="Match">The pattern that narrows the value, if any.</param>
+internal sealed record ColumnPlan(
+    SchemaField Field,
+    string Select,
+    IReadOnlyList<string> NullValues,
+    Regex? Match);

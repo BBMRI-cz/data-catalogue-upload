@@ -1,0 +1,55 @@
+{
+  "source": "mmci",
+  "schema": "biobank-api@1",
+  "inputs": {
+    "exports": {
+      "reader": "xml",
+      "files": "*.xml",
+      "order": "file-name",
+      "namespaces": { "bbm": "http://www.bbmri.cz/schemas/biobank/data" }
+    }
+  },
+  "tables": {
+    "patient": {
+      "record": { "input": "exports", "path": "/bbm:patient" },
+      "columns": {
+        "patient_id": {
+          "decision": "mapped",
+          "select": "@id",
+          "about": "The id attribute of the export's root <patient> element, the hospital information system's patient number."
+        },
+        "biobank": {
+          "decision": "mapped",
+          "select": "@biobank",
+          "about": "The biobank attribute of <patient>, MOU for every MMCI export."
+        },
+        "consent": {
+          "decision": "mapped",
+          "select": "@consent",
+          "about": "The consent attribute of <patient>, written true or false."
+        },
+        "sex": {
+          "decision": "mapped",
+          "select": "@sex",
+          "about": "The sex attribute of <patient>, written male or female."
+        },
+        "birth_year": {
+          "decision": "mapped",
+          "select": "@year",
+          "about": "The year attribute of <patient>, a four-digit year."
+        },
+        "birth_month": {
+          "decision": "mapped",
+          "select": "@month",
+          "match": "^(?:--)?([+-]?[0-9]+)$",
+          "about": "The month attribute of <patient>, an xs:gMonth written --MM (--07 for July); the match drops the leading --, and takes the number after it as the XML reader always has (a bare 7 too), leaving the range to the domain."
+        },
+        "accession_numbers": {
+          "decision": "mapped",
+          "select": "bbm:AccessionNumbers/bbm:Number",
+          "about": "Each <Number> in the <AccessionNumbers> directly under <patient>; the sample-level ones belong to the samples."
+        }
+      }
+    }
+  }
+}
