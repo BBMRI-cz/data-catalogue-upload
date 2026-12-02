@@ -60,9 +60,8 @@ internal static class PatientRecordBinder
         }
 
         var specimens = new List<DiagnosticSpecimen>();
-        foreach (var record in patient.Children.Where(child => child.Table == "diagnostic_specimen"))
+        foreach (var specimen in patient.Children.Where(child => child.Table == "diagnostic_specimen").Select(BindSpecimen))
         {
-            var specimen = BindSpecimen(record);
             if (specimen.IsError)
             {
                 errors.AddRange(specimen.Errors);
