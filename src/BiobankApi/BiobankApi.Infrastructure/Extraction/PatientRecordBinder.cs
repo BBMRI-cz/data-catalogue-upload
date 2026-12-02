@@ -23,9 +23,8 @@ internal static class PatientRecordBinder
         // the XML reader keeps them: one refused sample fails the patient, naming each refusal.
         var errors = new List<Error>();
         var samples = new List<Sample>();
-        foreach (var record in patient.Children.Where(child => child.Table == "tissue_sample"))
+        foreach (var tissue in patient.Children.Where(child => child.Table == "tissue_sample").Select(BindTissue))
         {
-            var tissue = BindTissue(record);
             if (tissue.IsError)
             {
                 errors.AddRange(tissue.Errors);
