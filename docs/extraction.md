@@ -15,6 +15,8 @@ far it covers:
 - [The target schema](#the-target-schema) - what an API publishes about the columns it stores.
 - [The extraction file](#the-extraction-file) - how a source is read: its inputs, its tables and a line
   per column.
+- [Child tables and parent keys](#child-tables-and-parent-keys) - how a table is read under its parent's
+  records, and how the engine fills the keys that tie them.
 - [The `xml` reader](#the-xml-reader) - records and values as XPaths.
 - [Decoding](#decoding) - how selected text becomes a column's value, and when it fails its record.
 - [What an extraction returns](#what-an-extraction-returns) - records, per-record errors, and the errors
@@ -23,10 +25,11 @@ far it covers:
   records.
 - [MMCI's extraction file](#mmcis-extraction-file) - the hand-written file for MMCI's weekly exports.
 
-The engine reads top-level tables only - for biobank_api, the patient header. Child tables (samples and
-specimens), patients repeating across data files, the extraction file's load checks, the gap list and
-the parity run come with the tickets that build them (#135 to #139). Until then biobank_api reads its
-exports with the XML reader unless `BIOBANK_SOURCE` says otherwise, and production keeps the default.
+The engine reads a top-level table and the child tables under it - for biobank_api, the patient with
+their samples and specimens. Patients repeating across data files, the extraction file's load checks,
+the gap list and the parity run come with the tickets that build them (#136 to #139). Until then
+biobank_api reads its exports with the XML reader unless `BIOBANK_SOURCE` says otherwise, and
+production keeps the default.
 
 ## The engine
 
@@ -195,8 +198,9 @@ It has five tables:
   and so is `ingest_run`, which records what an ingest did rather than what a source holds.
 - **The sample and specimen tables have no primary key**, because one sample id spans several rows -
   one per biopsy × predictive number.
-- **The child tables' `patient_id` is the foreign key to their patient.** The engine will fill it from
-  the patient record a sample was read under (#135), so an extraction file never maps it.
+- **The child tables' `patient_id` is the foreign key to their patient.** The engine fills it from the
+  patient record a sample was read under ([Child tables and parent keys](#child-tables-and-parent-keys)),
+  so an extraction file has no line for it.
 - **`sex` and `retrieved` carry `categories`** that mirror the domain enums `Sex` (`male`, `female`) and
   `Retrieved` (`operational`, `unknown`).
 - **A column is `required` exactly when the database cannot leave it empty**: `patient_id`, and each
@@ -233,6 +237,13 @@ per source, and the same files always give the same records. It is JSON:
         "birth_month": { "decision": "mapped", "select": "@month", "match": "^(?:--)?([+-]?[0-9]+)$" },
         "accession_numbers": { "decision": "mapped", "select": "bbm:AccessionNumbers/bbm:Number" }
       }
+    },
+    "tissue_sample": {
+      "record": { "path": "bbm:LTS/bbm:tissue" },
+      "columns": {
+        "sample_id": { "decision": "mapped", "select": "@sampleId" },
+        "biopsy": { "decision": "mapped", "select": "@biopsy", "null_values": ["-"] }
+      }
     }
   }
 }
@@ -258,12 +269,10 @@ per source, and the same files always give the same records. It is JSON:
 
 `tables` maps a target schema table to:
 
-- `record` - where its records are: `input` names the input, and `path` is an XPath in the input's data
-  files. Each element it matches is one record.
+- `record` - where its records are. For a top-level table, `input` names the input and `path` is an
+  XPath in the input's data files; for a [child table](#child-tables-and-parent-keys), `path` alone, an
+  XPath relative to each record of its parent. Each element it matches is one record.
 - `columns` - a **line** per column.
-
-Only top-level tables are read so far: a table with a foreign key to another table (biobank-api's samples
-and specimens) is refused until child tables come (#135).
 
 ### Lines
 
@@ -285,16 +294,46 @@ each with the path to where it sits (`tables.patient.columns.sex`): JSON that pa
 `schema` of the form `name@version`, `inputs` and `tables` that are there, a reader and an order it has,
 a usable `files` glob, tables and columns the target schema has, a `record` naming a declared input, a
 `decision` that is `mapped` or `no_source`, `select`s that compile as XPaths with their prefixes declared,
-and `match`es that compile as regular expressions. A property it does not read is ignored. The full load
+`match`es that compile as regular expressions, and a child table whose parent is read, under one parent
+table, with a `record` that names no input. A property it does not read is ignored. The full load
 checks - the extraction file's JSON Schema, `schema` matching the API's version, required columns mapped,
 hints that fit their column - come with #137.
+
+## Child tables and parent keys
+
+A target schema table with a **foreign key to another table is a child of that table**: its records are
+read under the parent's records, never on their own. The target schema says which table is whose child -
+the extraction file does not - so biobank-api's `tissue_sample`, `serum_sample`, `genome_sample` and
+`diagnostic_specimen`, each with a foreign key to `patient`, are read under the patient they belong to.
+A table without a foreign key to another table is a **top-level table**, read from an input. A foreign
+key to the table itself does not make it a child.
+
+- **A child table's `record` names only a `path`**, which is evaluated with each parent record as its
+  context: `bbm:LTS/bbm:tissue` under a `<patient>` finds that patient's tissue samples and no one
+  else's. It is read from its parent's input, so it names none; a `record` that names one is refused.
+- **The engine fills every parent key** - each column of a foreign key to the parent - with the value
+  of the column it references in the parent record it was read under. A sample's `patient_id` is the
+  `patient_id` of the patient it sat in, so which patient a record belongs to is never left to a
+  selector. A line for a parent key is not read; the load checks will refuse one (#137).
+- **Children nest**: a child table can have children of its own, each read relative to its parent's
+  records and keyed from them, as deep as the target schema's foreign keys go.
+- **A child record's failure is its top-level record's.** A value that does not decode anywhere under a
+  top-level record fails that record whole, with everything read under it: no half-read patient is ever
+  returned. The error names the column with its table, `tissue_sample.cut_time`
+  ([What an extraction returns](#what-an-extraction-returns)).
+
+A child table is refused when the file does not map its parent table (or that table is not read itself),
+and when the target schema gives it foreign keys to more than one other table: a record is read under
+one parent.
 
 ## The `xml` reader
 
 The `xml` reader reads each data file as one XML document:
 
-- **A record is each element the table's `record.path` matches**, an XPath 1.0 over the whole document
-  (`/bbm:patient`). A file can hold any number of records, including none.
+- **A record is each element the table's `record.path` matches**, an XPath 1.0: over the whole document
+  for a top-level table (`/bbm:patient`), and with each parent record as the context for a child table
+  (`bbm:LTS/bbm:tissue`, `.//bbm:diagnosisMaterial`). A file can hold any number of records, including
+  none, and a parent record any number of children.
 - **A value is what the line's `select` matches**, an XPath relative to the record: an attribute
   (`@id`), a child element (`bbm:materialType`), a deeper path (`bbm:AccessionNumbers/bbm:Number`) or
   anything else XPath 1.0 selects. An element's value is its text.
@@ -330,8 +369,9 @@ A null value skips step 4: the column is empty. **There are no value maps**: not
 file can change what a value means, so a source that spells sex `M` cannot be read into `male` - that
 translation is the uploader's (Tool 2's) job, not the source API's.
 
-**A value that fails to decode fails its whole top-level record.** None of the record's values are
-returned, and the failure names the data file, the column and why: `'M' is not one of male, female`,
+**A value that fails to decode fails its whole top-level record**, whether it is the record's own or a
+child record's under it. None of the record's values are returned, nor any record under it, and the
+failure names the data file, the column and why: `'M' is not one of male, female`,
 `'July' does not match ^(?:--)?([+-]?[0-9]+)$`, `'4.0' is not an integer`.
 
 ## What an extraction returns
@@ -340,12 +380,16 @@ returned, and the failure names the data file, the column and why: `'M' is not o
 
 - **`Records`** - the top-level records that decoded, as trees: each `ExtractedRecord` has its `Table`,
   its `DataFile` (relative to the data directory), `Values` holding every column of the table by name,
-  and its `Children` (none until child tables come). A column the file has no line for, or a `no_source`
-  one, is null - or an empty list. Typed getters (`GetString`, `GetInteger`, `GetBoolean`, `GetDate`,
-  `GetDateTime`, `GetList`) read a value back.
+  and its `Children` - the records of its child tables, table by table in the order the extraction file
+  lists them, each table's in the order they were read. A column the file has no line for, or a
+  `no_source` one, is null - or an empty list; a child's parent keys hold its parent's values. Typed
+  getters (`GetString`, `GetInteger`, `GetBoolean`, `GetDate`, `GetDateTime`, `GetList`) read a value
+  back.
 - **`Errors`** - one `RecordError` per top-level record that failed: the `DataFile`, the `Column` whose
-  value failed, and the `Reason`. `Column` is null when the failure is not one column's - a file that is
-  not XML, or several columns failing at once, whose reason then names each (`sex: ...; age: ...`).
+  value failed, and the `Reason`. A child record's column is named with its table
+  (`tissue_sample.cut_time`), the top-level record's without (`sex`). `Column` is null when the failure is
+  not one column's - a file that is not XML, or several columns failing at once, whose reason then names
+  each (`sex: ...; tissue_sample.cut_time: ...`).
 - **`Source`** and **`FileHash`** - the extraction file's `source` and the sha256 of its bytes.
 
 It returns an **error** instead - and nothing has been read - only when the extraction cannot run at all:
@@ -357,8 +401,8 @@ reader treats as a failed ingest (a missing export directory, no exports in it):
 | `ExtractionFile.Missing` | The file port's stand-in: no file at the configured path. |
 | `ExtractionFile.Unreadable` | The file port's stand-in: the file is there but cannot be read. |
 | `ExtractionFile.InvalidJson` | Text that is not JSON, a value of the wrong JSON type, or an object that repeats a property. |
-| `ExtractionFile.Invalid` | A missing or malformed `source`, `schema`, `inputs`, `reader`, `files`, `namespaces` entry, `tables`, `record` (its `input` or `path`) or `select`; a `record` naming an input the file does not declare; or a `decision` other than `mapped` or `no_source`. |
-| `ExtractionFile.Unsupported` | A reader or order the engine does not have, or a child table. |
+| `ExtractionFile.Invalid` | A missing or malformed `source`, `schema`, `inputs`, `reader`, `files`, `namespaces` entry, `tables`, `record` (its `input` or `path`) or `select`; a `record` naming an input the file does not declare, or a child table's naming one at all; a child table whose parent table the file does not map, or that is not read itself; or a `decision` other than `mapped` or `no_source`. |
+| `ExtractionFile.Unsupported` | A reader or order the engine does not have, or a table with foreign keys to more than one other table. |
 | `ExtractionFile.UnknownTable`, `ExtractionFile.UnknownColumn` | A table or column the target schema does not have. |
 | `ExtractionFile.InvalidSelector` | An XPath that does not compile, or uses a prefix its input does not declare. |
 | `ExtractionFile.InvalidMatch` | A `match` that is not a regular expression. |
@@ -392,15 +436,20 @@ Under `extraction`, `ExtractionPatientSource` is registered behind the unchanged
    found: <path>"`. So does any other error `Extract` returns - the first of them, when an extraction file
    has several problems; recording them all comes with the load checks (#137).
 2. **Runs the engine** over the export directory against biobank_api's embedded target schema.
-3. **Binds each `patient` record** through `PatientAggregate.Create(...)` (`PatientRecordBinder`), exactly
-   as `XmlPatientReader` calls it, so a patient the domain refuses fails with the same reason.
+3. **Binds each `patient` record** with the records read under it (`PatientRecordBinder`): each
+   `tissue_sample`, `serum_sample` and `genome_sample` through its sample type's `Create(...)`, each
+   `diagnostic_specimen` through `DiagnosticSpecimen.Create(...)`, then the patient through
+   `PatientAggregate.Create(...)` - with the arguments, and in the order, `XmlPatientReader` uses. Every
+   refused sample or specimen is kept and the patient fails naming each, so a patient the domain refuses
+   fails with the XML reader's reasons (`freeze_time cannot precede cut_time`).
 4. **Reports each failure** as an `ExportParseError` whose `source` is `extraction:<export path>`, whose
    `reference` is the data file - as the XML reader reports one - and whose `reason` is
-   `column: reason` when one column failed (`sex: 'X' is not one of male, female`).
+   `column: reason` when one column failed (`sex: 'X' is not one of male, female`,
+   `tissue_sample.cut_time: 'yesterday' is not a date and time`).
 
-**So far it reads the patient header only**: no samples or specimens (#135), and a patient who recurs in
-several weekly files is read once per file rather than folded with the export history (#136). That is
-why `xml` stays the default; switching is a later issue, gated on the parity run (#139).
+**A patient who recurs in several weekly files is read once per file** so far, rather than folded with
+the export history (#136). That is why `xml` stays the default; switching is a later issue, gated on the
+parity run (#139).
 
 ## MMCI's extraction file
 
@@ -408,7 +457,7 @@ MMCI's extraction file is [`extraction-files/mmci.json`](../extraction-files/mmc
 folder for extraction files. It is written by hand, standing in for the LLM and approval tools until they
 exist, and reviewed through pull requests. It has one input, `exports` - every `*.xml` file in the export
 directory, by file name, in the `http://www.bbmri.cz/schemas/biobank/data` namespace as `bbm` - and lines
-for the `patient` table:
+for the `patient` table and the four tables read under it. The `patient` table:
 
 | Column | Line |
 |--------|------|
@@ -416,10 +465,26 @@ for the `patient` table:
 | `birth_month` | The `month` attribute, an `xs:gMonth` written `--MM`. `match` `^(?:--)?([+-]?[0-9]+)$` drops the leading `--` and keeps the number after it - as the XML reader always has, a bare `7` included - leaving the range (1-12) to the domain. |
 | `accession_numbers` | Each `<Number>` in the `<AccessionNumbers>` directly under `<patient>`. |
 
-`ExtractionPatientSourceTests` runs it over the recorded test exports and checks that every patient's
-header is the one the XML reader gives, that each spelling of a birth month reads as the XML reader reads
-it, and that a malformed export and a patient the domain refuses are reported against the same file with
-the same reason.
+The child tables, each read relative to its `<patient>`:
+
+| Table | `record.path` | Lines |
+|-------|---------------|-------|
+| `tissue_sample` | `bbm:LTS/bbm:tissue` | The `sampleId`, `number` (`event_number`), `year` (`collection_year`), `biopsy` and `predictive_number` attributes; the `materialType`, `samplesNo`, `availableSamplesNo`, `diagnosis`, `pTNM`, `morphology`, `cutTime`, `freezeTime` and `retrieved` elements; each `<Number>` in its own `<AccessionNumbers>`. |
+| `serum_sample` | `bbm:LTS/bbm:serum` | The same attributes, the same counts and accession numbers, and `materialType`, `diagnosis`, `takingDate` and `retrieved`. |
+| `genome_sample` | `bbm:LTS/bbm:genome` | The same attributes, the same counts and accession numbers, and `materialType`, `takingDate` and `retrieved`. |
+| `diagnostic_specimen` | `.//bbm:diagnosisMaterial` | The `sampleId`, `number` (`specimen_number`) and `year` attributes, and `materialType`, `diagnosis`, `takingDate` and `retrieved`. `<diagnosisMaterial>` sits under `<STS>` and occasionally under `<LTS>`, so it is found anywhere under the patient, as the XML reader finds it. |
+
+- **`biopsy` and `predictive_number` carry `"null_values": ["-"]`**: MMCI writes `-` for "no biopsy" and
+  "no predictive number", which the XML reader has always read as empty.
+- **No child table has a line for `patient_id`**: the engine fills it from the patient
+  ([Child tables and parent keys](#child-tables-and-parent-keys)).
+- Every other value is kept as MMCI writes it - material codes, ICD-10 diagnoses without a dot, pTNM as
+  the pathologist wrote it - and `retrieved` is one of the target schema's categories in any case.
+
+`ExtractionPatientSourceTests` runs it over the recorded test exports and checks that every patient - its
+header, samples and specimens - is the one the XML reader gives, that each spelling of a birth month reads
+as the XML reader reads it, and that a malformed export, a patient the domain refuses and a sample the
+domain refuses are reported against the same file with the same reason.
 
 One difference is known: a data file in which `/bbm:patient` matches nothing - a renamed root element or
 namespace - gives no record and no error, where the XML reader would still read the root's attributes. The

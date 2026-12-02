@@ -7,7 +7,8 @@ namespace ExtractionEngine;
 /// <remarks>
 /// <see cref="Values"/> holds every column the target schema gives the table, whether or not the
 /// extraction file maps it: a column it has no line for, or a <c>no_source</c> one, is null - or, for a
-/// list, empty. Each value is held as its column's type decodes it: a <see cref="string"/>, an
+/// list, empty. A child record's parent keys hold the values of the parent record it was read under.
+/// Each value is held as its column's type decodes it: a <see cref="string"/>, an
 /// <see cref="int"/>, a <see cref="bool"/>, a <see cref="DateOnly"/>, a <see cref="DateTime"/> or a list of
 /// strings. The typed getters read it back; asking for a column the table does not have, or as a type it
 /// is not, is a programming error and throws.
@@ -35,7 +36,10 @@ public sealed class ExtractedRecord
     /// <summary>The decoded value of every column of <see cref="Table"/>, by column name.</summary>
     public IReadOnlyDictionary<string, object?> Values { get; }
 
-    /// <summary>The records read under this one, in the order they were read.</summary>
+    /// <summary>
+    /// The records of the child tables read under this one: table by table, in the order the extraction
+    /// file lists them, and each table's in the order they were read.
+    /// </summary>
     public IReadOnlyList<ExtractedRecord> Children { get; }
 
     public string? GetString(string column) => (string?)Value(column);

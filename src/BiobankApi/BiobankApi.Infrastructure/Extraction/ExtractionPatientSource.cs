@@ -9,13 +9,14 @@ namespace BiobankApi.Infrastructure.Extraction;
 /// <summary>
 /// The engine-backed export source (<c>BIOBANK_SOURCE=extraction</c>): the extraction engine reads the
 /// exports the way the extraction file says, against biobank_api's target schema, and each
-/// <c>patient</c> record is bound by <see cref="PatientRecordBinder"/>. The extraction file is loaded
-/// once per ingest, through the file port; one that cannot be had or used fails the ingest before any
-/// export is read, as a missing export directory does.
+/// <c>patient</c> record, with the samples and specimens read under it, is bound by
+/// <see cref="PatientRecordBinder"/>. The extraction file is loaded once per ingest, through the file
+/// port; one that cannot be had or used fails the ingest before any export is read, as a missing export
+/// directory does.
 /// </summary>
 /// <remarks>
-/// It reads the patient header so far. Samples and specimens, and a patient recurring across weekly
-/// files, are not read yet: each record is one patient, as the export it came from has it.
+/// A patient recurring across weekly files is not folded yet: each record is one patient, as the export
+/// it came from has it.
 /// </remarks>
 internal sealed class ExtractionPatientSource : IPatientExportSource
 {

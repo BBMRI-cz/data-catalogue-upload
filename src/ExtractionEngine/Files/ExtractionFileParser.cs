@@ -155,64 +155,105 @@ internal sealed class ExtractionFileParser
         IReadOnlyDictionary<string, InputPlan> inputs,
         string path)
     {
-        var plans = new List<TablePlan>();
         if (tables is not { Count: > 0 })
         {
             Invalid(path, "needs 'tables', mapping at least one table");
-            return plans;
+            return [];
         }
 
+        // Every table the file maps that the target schema has, with the table it is read under.
+        var mapped = new List<MappedTable>();
         foreach (var (name, table) in tables)
         {
-            var plan = ReadTable(name, table, inputs, $"tables.{name}");
+            var tablePath = $"tables.{name}";
+            if (table is null)
+            {
+                Invalid(tablePath, "is not a JSON object");
+                continue;
+            }
+
+            var schemaTable = _schema.Tables.FirstOrDefault(candidate => candidate.Name == name);
+            if (schemaTable is null)
+            {
+                Fail(ExtractionErrorCodes.UnknownTable, tablePath, $"names a table the target schema {_schema.Name} does not have");
+                continue;
+            }
+
+            // A foreign key to another table makes this one its child: read under that table's records.
+            var parentKeys = schemaTable.ForeignKeys.Where(key => key.ReferencedTable != name).ToList();
+            var parents = parentKeys.Select(key => key.ReferencedTable).Distinct(StringComparer.Ordinal).ToList();
+            if (parents.Count > 1)
+            {
+                Fail(
+                    ExtractionErrorCodes.Unsupported,
+                    tablePath,
+                    $"has foreign keys to {string.Join(" and ", parents)}; the engine reads a child table under one parent table");
+                continue;
+            }
+
+            mapped.Add(new MappedTable(schemaTable, table, tablePath, parents.FirstOrDefault(), parentKeys));
+        }
+
+        var plans = new List<TablePlan>();
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var table in mapped.Where(table => table.Parent is null))
+        {
+            var plan = ReadTable(table, inputs, null, mapped, reached);
             if (plan is not null)
             {
                 plans.Add(plan);
             }
         }
 
+        // A child table is read only under its parent's records, so one whose parent is never read is never read.
+        foreach (var table in mapped.Where(table => !reached.Contains(table.Table.Name)))
+        {
+            Invalid(
+                table.Path,
+                tables.ContainsKey(table.Parent!)
+                    ? $"is read under its parent table '{table.Parent}', which is not read from any input"
+                    : $"is read under its parent table '{table.Parent}', which the extraction file does not map");
+        }
+
         return plans;
     }
 
+    /// <summary>
+    /// Reads one table and, under it, every table the file maps as its child. A top-level table names
+    /// its input; a child table is read from <paramref name="parentInput"/>, its parent's.
+    /// </summary>
     private TablePlan? ReadTable(
-        string name,
-        TableDocument? table,
+        MappedTable table,
         IReadOnlyDictionary<string, InputPlan> inputs,
-        string path)
+        InputPlan? parentInput,
+        IReadOnlyList<MappedTable> mapped,
+        HashSet<string> reached)
     {
-        if (table is null)
-        {
-            Invalid(path, "is not a JSON object");
-            return null;
-        }
-
-        var schemaTable = _schema.Tables.FirstOrDefault(candidate => candidate.Name == name);
-        if (schemaTable is null)
-        {
-            Fail(ExtractionErrorCodes.UnknownTable, path, $"names a table the target schema {_schema.Name} does not have");
-            return null;
-        }
-
-        var parent = schemaTable.ForeignKeys.FirstOrDefault(key => key.ReferencedTable != name);
-        if (parent is not null)
-        {
-            Fail(ExtractionErrorCodes.Unsupported, path, $"is read under its parent table '{parent.ReferencedTable}'; the engine reads only top-level tables so far");
-            return null;
-        }
-
-        InputPlan? input = null;
+        reached.Add(table.Table.Name);
+        var path = table.Path;
+        InputPlan? input = parentInput;
         string? recordPath = null;
-        var record = table.Record;
+        var record = table.Document.Record;
         if (record is null)
         {
-            Invalid(path, "needs a 'record' naming its input and path");
+            Invalid(path, table.Parent is null ? "needs a 'record' naming its input and path" : "needs a 'record' naming its path");
         }
         else
         {
-            var inputName = Required(record.Input, "input", $"{path}.record");
-            if (inputName is not null && !inputs.TryGetValue(inputName, out input))
+            if (table.Parent is not null)
             {
-                Invalid($"{path}.record", $"names input '{inputName}', which the extraction file does not declare (or declares wrongly)");
+                if (record.Input is not null)
+                {
+                    Invalid($"{path}.record", $"names input '{record.Input}'; a child table is read from its parent's records, so its record names only a path");
+                }
+            }
+            else
+            {
+                var inputName = Required(record.Input, "input", $"{path}.record");
+                if (inputName is not null && !inputs.TryGetValue(inputName, out input))
+                {
+                    Invalid($"{path}.record", $"names input '{inputName}', which the extraction file does not declare (or declares wrongly)");
+                }
             }
 
             recordPath = Required(record.Path, "path", $"{path}.record");
@@ -222,17 +263,36 @@ internal sealed class ExtractionFileParser
             }
         }
 
+        // The engine fills a parent key from the parent record, so a line for one is not read.
+        var parentKeys = table.ParentKeys.SelectMany(key => key.Fields).ToHashSet(StringComparer.Ordinal);
         var columns = new List<ColumnPlan>();
-        foreach (var (column, line) in table.Columns ?? [])
+        foreach (var (column, line) in table.Document.Columns ?? [])
         {
-            var plan = ReadLine(schemaTable, column, line, input, $"{path}.columns.{column}");
+            if (parentKeys.Contains(column))
+            {
+                continue;
+            }
+
+            var plan = ReadLine(table.Table, column, line, input, $"{path}.columns.{column}");
             if (plan is not null)
             {
                 columns.Add(plan);
             }
         }
 
-        return input is null || recordPath is null ? null : new TablePlan(schemaTable, input, recordPath, columns);
+        var children = new List<TablePlan>();
+        foreach (var child in mapped.Where(child => child.Parent == table.Table.Name))
+        {
+            var plan = ReadTable(child, inputs, input, mapped, reached);
+            if (plan is not null)
+            {
+                children.Add(plan);
+            }
+        }
+
+        return input is null || recordPath is null
+            ? null
+            : new TablePlan(table.Table, input, recordPath, columns, table.ParentKeys, children);
     }
 
     private ColumnPlan? ReadLine(SchemaTable table, string column, LineDocument? line, InputPlan? input, string path)
@@ -328,4 +388,14 @@ internal sealed class ExtractionFileParser
     private sealed record RecordDocument(string? Input, string? Path);
 
     private sealed record LineDocument(string? Decision, string? Select, List<string>? NullValues, string? Match);
+
+    /// <summary>A table the file maps, before it is read.</summary>
+    /// <param name="Parent">The table it is read under, named by its foreign keys; null for a top-level table.</param>
+    /// <param name="ParentKeys">Its foreign keys to <paramref name="Parent"/>.</param>
+    private sealed record MappedTable(
+        SchemaTable Table,
+        TableDocument Document,
+        string Path,
+        string? Parent,
+        IReadOnlyList<SchemaForeignKey> ParentKeys);
 }

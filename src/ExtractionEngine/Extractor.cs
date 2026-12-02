@@ -66,7 +66,7 @@ public static class Extractor
 
                 foreach (var raw in read.Value)
                 {
-                    var record = Assemble(table, dataFile, raw, errors);
+                    var record = Assemble(dataFile, raw, errors);
                     if (record is not null)
                     {
                         records.Add(record);
@@ -79,24 +79,55 @@ public static class Extractor
     }
 
     /// <summary>
-    /// Decodes every mapped column of one record. A value that does not decode fails the whole record:
-    /// it is reported once, naming every column that failed, and none of its values is returned.
+    /// Decodes a top-level record and every record read under it. A value that does not decode fails the
+    /// whole top-level record: it is reported once, naming every column that failed, and none of its
+    /// values - nor any of the records under it - is returned.
     /// </summary>
-    private static ExtractedRecord? Assemble(TablePlan table, DataFile dataFile, RawRecord raw, List<RecordError> errors)
+    private static ExtractedRecord? Assemble(DataFile dataFile, RawRecord raw, List<RecordError> errors)
     {
+        var failures = new List<(string Column, string Reason)>();
+        var record = Decode(dataFile, raw, null, failures);
+
+        switch (failures)
+        {
+            case []:
+                return record;
+            case [var (column, reason)]:
+                errors.Add(new RecordError(dataFile.Name, column, reason));
+                return null;
+            default:
+                errors.Add(new RecordError(dataFile.Name, null, string.Join("; ", failures.Select(failure => $"{failure.Column}: {failure.Reason}"))));
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// Decodes every mapped column of one record, fills its parent keys from
+    /// <paramref name="parentValues"/> - the values of the record it was read under, null for a top-level
+    /// record - then decodes the records read under it; each value that fails is added to
+    /// <paramref name="failures"/>.
+    /// </summary>
+    private static ExtractedRecord Decode(
+        DataFile dataFile,
+        RawRecord raw,
+        IReadOnlyDictionary<string, object?>? parentValues,
+        List<(string Column, string Reason)> failures)
+    {
+        var table = raw.Table;
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var field in table.Table.Fields)
         {
             values[field.Name] = field.Type is FieldType.List ? Array.Empty<string>() : null;
         }
 
-        var failures = new List<(string Column, string Reason)>();
         foreach (var column in table.Columns)
         {
             var decoded = ValueDecoder.Decode(column, raw.Values[column.Field.Name]);
             if (decoded.IsError)
             {
-                failures.Add((column.Field.Name, decoded.FirstError.Description));
+                // A child record's column is named with its table, so it is never taken for the top-level record's.
+                var name = parentValues is null ? column.Field.Name : $"{table.Table.Name}.{column.Field.Name}";
+                failures.Add((name, decoded.FirstError.Description));
             }
             else
             {
@@ -104,16 +135,29 @@ public static class Extractor
             }
         }
 
-        switch (failures)
+        if (parentValues is not null)
         {
-            case []:
-                return new ExtractedRecord(table.Table.Name, dataFile.Name, values, []);
-            case [var (column, reason)]:
-                errors.Add(new RecordError(dataFile.Name, column, reason));
-                return null;
-            default:
-                errors.Add(new RecordError(dataFile.Name, null, string.Join("; ", failures.Select(failure => $"{failure.Column}: {failure.Reason}"))));
-                return null;
+            FillParentKeys(values, table.ParentKeys, parentValues);
+        }
+
+        var children = raw.Children.Select(child => Decode(dataFile, child, values, failures)).ToList();
+        return new ExtractedRecord(table.Table.Name, dataFile.Name, values, children);
+    }
+
+    /// <summary>
+    /// Fills a child record's parent keys with the values they reference in the record it was read under.
+    /// </summary>
+    private static void FillParentKeys(
+        Dictionary<string, object?> values,
+        IReadOnlyList<SchemaForeignKey> parentKeys,
+        IReadOnlyDictionary<string, object?> parentValues)
+    {
+        foreach (var key in parentKeys)
+        {
+            for (var i = 0; i < key.Fields.Count; i++)
+            {
+                values[key.Fields[i]] = parentValues[key.ReferencedFields[i]];
+            }
         }
     }
 }
