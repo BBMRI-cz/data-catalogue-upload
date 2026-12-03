@@ -17,6 +17,8 @@ far it covers:
   per column.
 - [Child tables and parent keys](#child-tables-and-parent-keys) - how a table is read under its parent's
   records, and how the engine fills the keys that tie them.
+- [Load checks](#load-checks) - what a file must pass, against its own JSON Schema and the target
+  schema, before any data file is opened.
 - [The `xml` reader](#the-xml-reader) - records and values as XPaths.
 - [Decoding](#decoding) - how selected text becomes a column's value, and when it fails its record.
 - [What an extraction returns](#what-an-extraction-returns) - records, per-record errors, and the errors
@@ -26,8 +28,8 @@ far it covers:
 - [MMCI's extraction file](#mmcis-extraction-file) - the hand-written file for MMCI's weekly exports.
 
 The engine reads a top-level table and the child tables under it - for biobank_api, the patient with
-their samples and specimens. Patients repeating across data files, the extraction file's load checks,
-the gap list and the parity run come with the tickets that build them (#136 to #139). Until then
+their samples and specimens. Patients repeating across data files, the gap list and the parity run come
+with the tickets that build them (#136, #138, #139). Until then
 biobank_api reads its exports with the XML reader unless `BIOBANK_SOURCE` says otherwise, and
 production keeps the default.
 
@@ -42,8 +44,10 @@ the services", and the exception is narrow:
 - **It is referenced only from an API's Infrastructure.** Today that is `BiobankApi.Infrastructure`.
   No Domain, Application, Web or Host project references it, so the services' domains stay as
   decoupled as before.
-- **Its only dependency is ErrorOr**, through central package management. No EF Core, no ASP.NET, no
-  Mediator, and no reference to any service. `EngineDependencyTests` fails the build if that changes.
+- **Its only dependencies are ErrorOr and JsonSchema.Net** (with JsonPointer.Net, the pointer type
+  JsonSchema.Net reports in), through central package management; JsonSchema.Net checks an extraction file
+  against its [JSON Schema](#the-json-schema). No EF Core, no ASP.NET, no Mediator, and no reference to any
+  service. `EngineDependencyTests` fails the build if that changes.
 
 The engine has **one entry point**, `Extractor.Extract(file, schema, dataDirectory, cancellationToken)`.
 It takes a loaded extraction file, the API's target schema and the directory the data files sit in, and
@@ -104,8 +108,8 @@ them:
 
 - `name` names the target schema, and `version` (a positive whole number) versions it. An extraction
   file names the target schema it was written for as `name@version` (`biobank-api@1`), and the engine
-  will refuse one written for another version, so a target schema change cannot silently invalidate an
-  approved extraction file. Bump `version` with any change to a table, column, type, key, `required` or
+  refuses one written for another version ([Load checks](#load-checks)), so a target schema change cannot
+  silently invalidate an approved extraction file. Bump `version` with any change to a table, column, type, key, `required` or
   categories; a description-only edit keeps it.
 - `tables` maps each table name to a standard Table Schema. The name is the key, not a property of the
   table, so each table stays exactly the standard.
@@ -200,7 +204,7 @@ It has five tables:
   one per biopsy × predictive number.
 - **The child tables' `patient_id` is the foreign key to their patient.** The engine fills it from the
   patient record a sample was read under ([Child tables and parent keys](#child-tables-and-parent-keys)),
-  so an extraction file has no line for it.
+  so an extraction file has no line for it - the load checks refuse one.
 - **`sex` and `retrieved` carry `categories`** that mirror the domain enums `Sex` (`male`, `female`) and
   `Retrieved` (`operational`, `unknown`).
 - **A column is `required` exactly when the database cannot leave it empty**: `patient_id`, and each
@@ -251,10 +255,10 @@ per source, and the same files always give the same records. It is JSON:
 
 | Field | Holds |
 |-------|-------|
-| `source` | The source the file reads, such as `mmci`. The result carries it, for the run log to say where records came from (#138). |
+| `source` | The source the file reads, such as `mmci`: lowercase letters and digits, in words joined by single hyphens (`mou-2`, not `MOU`, `mou_2` or `-mou`), so the run log and the gap list name it the same way everywhere. The result carries it, for the run log to say where records came from (#138). |
 | `schema` | The target schema the file was written for, as `name@version` (`biobank-api@1`). |
 | `inputs` | A map from an input's name to how its data files are found and read: `{reader, files, order, namespaces}`. |
-| `tables` | A map from a target schema table to how its records are read: `{record, columns}`. |
+| `tables` | A map from a target schema table to how its records are read: `{record, repeats, columns}`. |
 
 ### Inputs
 
@@ -272,6 +276,8 @@ per source, and the same files always give the same records. It is JSON:
 - `record` - where its records are. For a top-level table, `input` names the input and `path` is an
   XPath in the input's data files; for a [child table](#child-tables-and-parent-keys), `path` alone, an
   XPath relative to each record of its parent. Each element it matches is one record.
+- `repeats` - how a top-level record that recurs across data files is read: `once` (the default) or
+  `accumulate`. The load checks hold it to those two values; the engine acts on it with #136.
 - `columns` - a **line** per column.
 
 ### Lines
@@ -286,18 +292,6 @@ Each line is one column's decision:
 Any line may carry `about`, one sentence telling a reviewer where the value comes from. The engine ignores
 it. A column with no line at all is *undecided*, which is not the same as `no_source`: it is also left
 empty, and the gap list will name it (#138).
-
-### What the engine checks so far
-
-When the file loads, the engine checks what it needs to read at all, and reports every problem at once,
-each with the path to where it sits (`tables.patient.columns.sex`): JSON that parses, `source`, a
-`schema` of the form `name@version`, `inputs` and `tables` that are there, a reader and an order it has,
-a usable `files` glob, tables and columns the target schema has, a `record` naming a declared input, a
-`decision` that is `mapped` or `no_source`, `select`s that compile as XPaths with their prefixes declared,
-`match`es that compile as regular expressions, and a child table whose parent is read, under one parent
-table, with a `record` that names no input. A property it does not read is ignored. The full load
-checks - the extraction file's JSON Schema, `schema` matching the API's version, required columns mapped,
-hints that fit their column - come with #137.
 
 ## Child tables and parent keys
 
@@ -314,7 +308,7 @@ key to the table itself does not make it a child.
 - **The engine fills every parent key** - each column of a foreign key to the parent - with the value
   of the column it references in the parent record it was read under. A sample's `patient_id` is the
   `patient_id` of the patient it sat in, so which patient a record belongs to is never left to a
-  selector. A line for a parent key is not read; the load checks will refuse one (#137).
+  selector. The [load checks](#load-checks) refuse a line for a parent key, `mapped` or `no_source`.
 - **Children nest**: a child table can have children of its own, each read relative to its parent's
   records and keyed from them, as deep as the target schema's foreign keys go.
 - **A child record's failure is its top-level record's.** A value that does not decode anywhere under a
@@ -325,6 +319,53 @@ key to the table itself does not make it a child.
 A child table is refused when the file does not map its parent table (or that table is not read itself),
 and when the target schema gives it foreign keys to more than one other table: a record is read under
 one parent.
+
+## Load checks
+
+A broken extraction file is caught when it loads, before any data file is opened: `Extract` returns an
+error rather than an extraction of nothing, and biobank_api's ingest fails with every reason in its run
+log ([Choosing the reader](#choosing-the-reader)). The checks run in two stages, and each reports every
+problem it finds at once, each with the path to where it sits (`tables.patient.columns.sex`).
+
+### The JSON Schema
+
+First, the file's **shape**, against the extraction file's own JSON Schema,
+[`src/ExtractionEngine/Files/extraction-file.schema.json`](../src/ExtractionEngine/Files/extraction-file.schema.json)
+(JSON Schema 2020-12, embedded in the engine and checked with JsonSchema.Net). It is the same for every
+API, and a tool that writes extraction files can check its output against it. It holds:
+
+- **The shape**: `source`, `schema`, `inputs` and `tables` there and nothing else; at least one input and
+  one table; each input a non-empty `reader` and `files`, and `order` and `namespaces` (prefix to URI, none
+  empty) if given; each table a `record` with a `path` and an `input` if given, and `columns`. **No
+  property the format does not have**, at any level - a misspelt `null_value` would otherwise be dropped
+  without a word, and the line read without its hint.
+- **`source`**: lowercase letters and digits, in words joined by single hyphens -
+  `^[a-z0-9]+(-[a-z0-9]+)*$`.
+- **`schema`**: of the form `name@version` - `^[^@\s]+@[1-9][0-9]*$`.
+- **`decision`**: `mapped` or `no_source`. A `mapped` line needs a `select`; a `no_source` line takes no
+  `select`, `null_values` or `match`.
+- **`repeats`**: `once` or `accumulate`.
+- **`null_values`**: a list of distinct values, each non-empty and without surrounding whitespace -
+  values are trimmed before they are compared, so `" - "` could never be matched.
+
+A file of the wrong shape stops here: the checks after it need a file of the right shape to read.
+
+### The target schema
+
+Then what the file **says**, against the API's target schema, together with what the engine can run:
+
+| Check | Fails when |
+|-------|------------|
+| Version | `schema` names any target schema but the API's own `name@version` - another version or another name. |
+| Tables and columns | A table the target schema does not have, or a column its table does not have. |
+| Required columns | A column the target schema marks `required` has no line, or a `no_source` one, in a table the file maps. A table the file does not map is not checked. |
+| Parent keys | A child table's parent key - a column of its foreign key to its parent, such as a sample's `patient_id` - has a line of any kind. The engine fills it from the parent record ([Child tables and parent keys](#child-tables-and-parent-keys)). |
+| Hints that fit | A `null_values` entry the line would otherwise read as a value of its column, through its `match` and the column's type: `false` on a `boolean`, `0` on an `integer`, `2020-01-01` on a `date`, `Male` on a `string` whose categories list `male`. A placeholder must be something the column cannot hold, or it would empty a real value. A plain `string` or a `list` holds any text, so its null values are left to the reviewer. |
+| Child tables | A child table whose `record` names an input; whose parent table the file does not map, or does not read; or with foreign keys to more than one other table. |
+| Reader | A `reader` or `order` the engine does not have; a `files` glob it cannot use; a namespace XML reserves (the `xml` and `xmlns` prefixes, and their namespaces); a top-level table whose `record` names no input or one the file does not declare. |
+| Selectors and patterns | A `select` or `record.path` that does not compile as an XPath, or uses a prefix its input does not declare; a `match` that is not a regular expression. |
+
+Each has its code in [What an extraction returns](#what-an-extraction-returns).
 
 ## The `xml` reader
 
@@ -400,10 +441,14 @@ reader treats as a failed ingest (a missing export directory, no exports in it):
 |------|------------|
 | `ExtractionFile.Missing` | The file port's stand-in: no file at the configured path. |
 | `ExtractionFile.Unreadable` | The file port's stand-in: the file is there but cannot be read. |
-| `ExtractionFile.InvalidJson` | Text that is not JSON, a value of the wrong JSON type, or an object that repeats a property. |
-| `ExtractionFile.Invalid` | A missing or malformed `source`, `schema`, `inputs`, `reader`, `files`, `namespaces` entry, `tables`, `record` (its `input` or `path`) or `select`; a `record` naming an input the file does not declare, or a child table's naming one at all; a child table whose parent table the file does not map, or that is not read itself; or a `decision` other than `mapped` or `no_source`. |
-| `ExtractionFile.Unsupported` | A reader or order the engine does not have, or a table with foreign keys to more than one other table. |
+| `ExtractionFile.InvalidJson` | Text that is not JSON, or an object that repeats a property. |
+| `ExtractionFile.Invalid` | Anything that does not fit [the JSON Schema](#the-json-schema), reported as `<path> does not fit the extraction file's JSON Schema: <reason>`; a `files` glob the engine cannot use; a namespace XML reserves; a top-level table's `record` naming no input, or one the file does not declare; a child table's `record` naming an input at all; or a child table whose parent table the file does not map, or that is not read itself. |
+| `ExtractionFile.SchemaVersion` | A `schema` other than the API's own `name@version`. |
 | `ExtractionFile.UnknownTable`, `ExtractionFile.UnknownColumn` | A table or column the target schema does not have. |
+| `ExtractionFile.RequiredColumnNotMapped` | A required column without a `mapped` line. |
+| `ExtractionFile.EngineFilledColumn` | A line for a parent key the engine fills. |
+| `ExtractionFile.HintDoesNotFit` | A null value the line would otherwise read as a value of its column. |
+| `ExtractionFile.Unsupported` | A reader or order the engine does not have, or a table with foreign keys to more than one other table. |
 | `ExtractionFile.InvalidSelector` | An XPath that does not compile, or uses a prefix its input does not declare. |
 | `ExtractionFile.InvalidMatch` | A `match` that is not a regular expression. |
 | `Extraction.InputDirectoryMissing` | An input's directory - the data directory, or the directory part of its `files` - does not exist. |
@@ -433,8 +478,10 @@ Under `extraction`, `ExtractionPatientSource` is registered behind the unchanged
 
 1. **Loads the extraction file** once, through the file port (`ExtractionFileOnDisk`). A configured file
    that is missing fails the ingest, and `GET /admin/ingest` shows why: `"failure": "extraction file not
-   found: <path>"`. So does any other error `Extract` returns - the first of them, when an extraction file
-   has several problems; recording them all comes with the load checks (#137).
+   found: <path>"`. So does a file that fails its [load checks](#load-checks), before any export is read,
+   with every check it failed and where, joined by `; `: `"failure": "schema names 'biobank-api@2', but
+   this API reads biobank-api@1; tables.patient.columns.patient_id is required by the target schema, so it
+   needs a mapped line; it has none"`.
 2. **Runs the engine** over the export directory against biobank_api's embedded target schema.
 3. **Binds each `patient` record** with the records read under it (`PatientRecordBinder`): each
    `tissue_sample`, `serum_sample` and `genome_sample` through its sample type's `Create(...)`, each

@@ -121,7 +121,8 @@ exception holds because the engine is shaped so it cannot couple the services:
 - **Referenced only from an API's Infrastructure**, behind that API's own ports - for biobank_api,
   `BiobankApi.Infrastructure`. No Domain, Application or host project references it: the host gets it
   only transitively, to run it, and its code reaches the engine only through those ports.
-- **ErrorOr is its only dependency** - no EF Core, ASP.NET, Mediator or service.
+- **ErrorOr and JsonSchema.Net are its only dependencies** - JsonSchema.Net, with the JsonPointer.Net it
+  brings, to check an extraction file against its JSON Schema; no EF Core, ASP.NET, Mediator or service.
 
 ```mermaid
 flowchart LR
