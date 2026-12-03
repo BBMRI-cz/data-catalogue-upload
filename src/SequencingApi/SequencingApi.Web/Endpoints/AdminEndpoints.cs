@@ -21,9 +21,13 @@ internal static class AdminEndpoints
         // progress (no finished_at yet) or one that never finished (no finished_at, nothing running).
         app.MapGet("/admin/ingest", async (IngestionRunner runner, ISender sender, CancellationToken cancellationToken) =>
         {
+            // Asked before the run log is read: an ingest writes its finished row before it lets go of the
+            // runner, so "not running" seen first means the read below sees that row. Asked after, an
+            // ingest finishing in between would answer "not running" with its unfinished row.
+            var running = runner.IsRunning;
             var result = await sender.Send(new GetLatestIngestRunQuery(), cancellationToken);
             return result.Match(
-                latest => Results.Ok(IngestStatusResponseMapper.ToResponse(runner.IsRunning, latest)),
+                latest => Results.Ok(IngestStatusResponseMapper.ToResponse(running, latest)),
                 ErrorResults.Problem);
         })
         .WithTags("admin");
