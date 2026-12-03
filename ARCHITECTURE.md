@@ -137,7 +137,9 @@ Schema v2 - and biobank_api serves its own at `GET /admin/extraction/schema`. It
 `Extractor.Extract`, runs an extraction file over a data directory and returns plain records. With
 `BIOBANK_SOURCE=extraction`, biobank_api's engine-backed `ExtractionPatientSource` sits behind the
 unchanged `IPatientExportSource` port and binds each record through `PatientAggregate.Create(...)`; it reads
-the patient header so far, so the XML reader stays the default. [`docs/extraction.md`](docs/extraction.md)
+the patient header so far, so the XML reader stays the default. Each engine ingest records the extraction
+file's hash and a gap list - the columns the file has no line for, and the mapped lines that found nothing -
+in its run log (`ingest_run_extraction` and its gap rows), served at `GET /admin/extraction/gaps`. [`docs/extraction.md`](docs/extraction.md)
 covers the engine, the target schema and the extraction file format.
 
 ## Sync flow

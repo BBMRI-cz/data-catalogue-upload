@@ -21,11 +21,13 @@ far it covers:
   that stop it.
 - [Choosing the reader](#choosing-the-reader) - `BIOBANK_SOURCE`, and what biobank_api does with the
   records.
+- [The gap list](#the-gap-list) - what an extraction file left undone, recorded with its hash on every
+  engine ingest and served at `GET /admin/extraction/gaps`.
 - [MMCI's extraction file](#mmcis-extraction-file) - the hand-written file for MMCI's weekly exports.
 
 The engine reads top-level tables only - for biobank_api, the patient header. Child tables (samples and
-specimens), patients repeating across data files, the extraction file's load checks, the gap list and
-the parity run come with the tickets that build them (#135 to #139). Until then biobank_api reads its
+specimens), patients repeating across data files, the extraction file's load checks and the parity run
+come with the tickets that build them (#135, #136, #137 and #139). Until then biobank_api reads its
 exports with the XML reader unless `BIOBANK_SOURCE` says otherwise, and production keeps the default.
 
 ## The engine
@@ -44,8 +46,8 @@ the services", and the exception is narrow:
 
 The engine has **one entry point**, `Extractor.Extract(file, schema, dataDirectory, cancellationToken)`.
 It takes a loaded extraction file, the API's target schema and the directory the data files sit in, and
-returns `ErrorOr<ExtractionResult>` - the top-level records as trees, the records that failed, and the
-extraction file's hash and source ([What an extraction returns](#what-an-extraction-returns)). Its public
+returns `ErrorOr<ExtractionResult>` - the top-level records as trees, the records that failed, the gap
+list, and the extraction file's hash and source ([What an extraction returns](#what-an-extraction-returns)). Its public
 surface is that entry point, what it takes and returns, the file port that supplies the extraction file,
 and the target schema parser:
 
@@ -55,7 +57,7 @@ and the target schema parser:
 | `ExtractionFile` | A loaded extraction file: its text and the sha256 of its bytes, built only by `ExtractionFile.FromBytes`, so the hash always belongs to the text. |
 | `IExtractionFileProvider` | **The file port**: where an API gets the extraction file, loaded once per ingest. `Load()` returns the file or why it cannot be had. |
 | `ExtractionFileOnDisk` | The port's stand-in until the approval tool exists: the file at a path on disk. |
-| `ExtractionResult`, `ExtractedRecord`, `RecordError` | What `Extract` returns. |
+| `ExtractionResult`, `ExtractedRecord`, `RecordError`, `GapList`, `EmptyColumn` | What `Extract` returns. |
 | `TargetSchema` (`Parse`), `SchemaTable`, `SchemaField`, `SchemaForeignKey`, `FieldType` | The target schema and its parser. |
 
 Everything else - the extraction file parser, the readers, decoding - is `internal`, and
@@ -240,7 +242,7 @@ per source, and the same files always give the same records. It is JSON:
 
 | Field | Holds |
 |-------|-------|
-| `source` | The source the file reads, such as `mmci`. The result carries it, for the run log to say where records came from (#138). |
+| `source` | The source the file reads, such as `mmci`. The result carries it, and the run log's [gap list](#the-gap-list) names it, to say where records came from. |
 | `schema` | The target schema the file was written for, as `name@version` (`biobank-api@1`). |
 | `inputs` | A map from an input's name to how its data files are found and read: `{reader, files, order, namespaces}`. |
 | `tables` | A map from a target schema table to how its records are read: `{record, columns}`. |
@@ -276,7 +278,7 @@ Each line is one column's decision:
 
 Any line may carry `about`, one sentence telling a reviewer where the value comes from. The engine ignores
 it. A column with no line at all is *undecided*, which is not the same as `no_source`: it is also left
-empty, and the gap list will name it (#138).
+empty, and the [gap list](#the-gap-list) names it.
 
 ### What the engine checks so far
 
@@ -347,6 +349,9 @@ returned, and the failure names the data file, the column and why: `'M' is not o
   value failed, and the `Reason`. `Column` is null when the failure is not one column's - a file that is
   not XML, or several columns failing at once, whose reason then names each (`sex: ...; age: ...`).
 - **`Source`** and **`FileHash`** - the extraction file's `source` and the sha256 of its bytes.
+- **`Gaps`** - the [gap list](#the-gap-list): `Undecided`, the target schema's columns the file has no
+  line for, and `FoundNothing`, an `EmptyColumn` (`Column`, `Records`, `Empty`) for each mapped line that
+  found no value in any record of its table.
 
 It returns an **error** instead - and nothing has been read - only when the extraction cannot run at all:
 an extraction file that cannot be had or used, or data files that are not there, which is what the XML
@@ -397,10 +402,91 @@ Under `extraction`, `ExtractionPatientSource` is registered behind the unchanged
 4. **Reports each failure** as an `ExportParseError` whose `source` is `extraction:<export path>`, whose
    `reference` is the data file - as the XML reader reports one - and whose `reason` is
    `column: reason` when one column failed (`sex: 'X' is not one of male, female`).
+5. **Reports the extraction** on the port's `ExportParseResult.Extraction` - the extraction file's hash, its
+   `source` and the [gap list](#the-gap-list) - which the ingest writes to its run log as it finishes. The
+   XML reader leaves it null.
 
 **So far it reads the patient header only**: no samples or specimens (#135), and a patient who recurs in
 several weekly files is read once per file rather than folded with the export history (#136). That is
 why `xml` stays the default; switching is a later issue, gated on the parity run (#139).
+
+## The gap list
+
+Every ingest that runs the engine records two things in its run log besides its counts and errors: the
+**extraction file's hash**, so an operator can tell which extraction file produced the data, and a **gap
+list** - what that file left undone. The gap list is Tool 1's to-do list, as the uploader's
+[unmapped list](ontology-mapping.md) is Tool 2's.
+
+| Kind | Holds | Known |
+|------|-------|-------|
+| `undecided` | Every target schema column the extraction file has no line for - neither `mapped` nor `no_source` - in the target schema's order, minus the columns the engine fills itself: a child table's key to its parent (`tissue_sample.patient_id`). | When the extraction file loads. |
+| `found_nothing` | Each `mapped` line whose column got no value in any record of its table, as `{column, records, empty}`: how many records the table read, and how many left the column empty. | When the extraction ends. |
+
+- **Columns are named `table.column`** (`tissue_sample.material_type`), since the list spans tables.
+- **A record leaves a column empty** when its line found no value there: nothing matched, or only text
+  that trimming, `null_values` or `match` left empty - for a list, no item. A value that fails to
+  [decode](#decoding) is not empty, since the source had something there; its record still counts in
+  `records`, and the failure is one of the run's errors.
+- **A table that read no records lists nothing** in `found_nothing`: an empty table says nothing about
+  its columns.
+- **`no_source` is not a gap.** It is the decision that the source has no such value, so its column is in
+  neither list.
+- **The gap list never holds a value or an identifier** - column names and counts only - so it can be
+  handed to the LLM tool.
+- A line is in `found_nothing` only when *every* record left it empty, so its `empty` equals its `records`;
+  a threshold ("most records") is not built.
+
+This is what tells a source that changed its format from one that never had the data. Were MMCI's exports
+to rename the `sex` attribute, `patient.sex` would turn up in `found_nothing` instead of the column going
+quietly empty. For MMCI's extraction file today, `undecided` is every sample and specimen column but their
+`patient_id`, because the engine reads the patient header only so far.
+
+### The run log
+
+An engine ingest stores them in three tables beside `ingest_run`, written as it finishes. An ingest through
+the XML reader, and one that could not run at all, writes none of them.
+
+| Table | One row per | Holds |
+|-------|-------------|-------|
+| `ingest_run_extraction` | engine ingest, keyed on the run (`IngestRunId`) | `FileHash`, the sha256 of the extraction file's bytes as lowercase hex, and `Source`, the extraction file's `source`. |
+| `extraction_undecided_column` | entry of `undecided` | `Column`, as `table.column`. |
+| `extraction_empty_column` | entry of `found_nothing` | `Column`, `Records` and `Empty`. |
+
+The two gap tables hang off the extraction row (`IngestRunId`, cascading from `ingest_run`), and each row
+has a zero-based `Position` that keeps the target schema's order, which a query cannot otherwise restore.
+The extraction row, not the gap rows, is what marks an engine ingest: one that left no gaps has its row
+and an empty gap list.
+
+### The endpoints
+
+`GET /admin/ingest` shows the hash on the last run, as `extraction_file_hash` (null under the XML
+reader). Compare it with `sha256sum` of an extraction file to know which version produced the data:
+
+```bash
+curl http://localhost:8001/admin/ingest   # {"running": false, "last_run": {..., "extraction_file_hash": "9f86d0..."}}
+```
+
+`GET /admin/extraction/gaps` serves the gap list without starting a run, from the most recent **finished**
+ingest that recorded one - so neither a later XML ingest, nor an ingest that failed, nor one still running
+hides it:
+
+```bash
+curl http://localhost:8001/admin/extraction/gaps
+```
+
+```json
+{
+  "run_id": "6f1c2a0e-...",
+  "finished_at": "2026-11-29T17:40:12.345+00:00",
+  "source": "mmci",
+  "file_hash": "9f86d0...",
+  "undecided": ["tissue_sample.sample_id", "tissue_sample.material_type", "..."],
+  "found_nothing": [{ "column": "patient.accession_numbers", "records": 1, "empty": 1 }]
+}
+```
+
+It answers `404` until an ingest that ran the engine has finished. Like the other admin endpoints it is a
+query, served wherever the API is, and it carries no patient data.
 
 ## MMCI's extraction file
 
