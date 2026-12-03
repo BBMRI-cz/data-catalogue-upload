@@ -100,6 +100,6 @@ public sealed class XmlExportParser : IPatientExportSource
             }
         }
 
-        return new ExportParseResult(patients, errors);
+        return new ExportParseResult(patients, errors, Extraction: null);
     }
 }

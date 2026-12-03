@@ -113,6 +113,7 @@ RUN_MIGRATIONS=true POSTGRES_PORT=5433 dotnet run --project src/BiobankApi/Bioba
 curl -X POST http://localhost:8001/admin/ingest    # 202 started, 409 one is already running
 curl http://localhost:8001/admin/ingest            # {"running": false, "last_run": {"ingested": ..., "errors": [...]}}
 curl http://localhost:8001/admin/extraction/schema # {"name": "biobank-api", "version": 1, "tables": {...}}
+curl http://localhost:8001/admin/extraction/gaps   # {"source": ..., "file_hash": ..., "undecided": [...], "found_nothing": [...]}; 404 before an engine ingest
 
 # sequencing API server (http://localhost:8002)
 RUN_MIGRATIONS=true POSTGRES_PORT=5434 dotnet run --project src/SequencingApi/SequencingApi.Web
@@ -132,7 +133,8 @@ and `failure` says why a run could not do anything at all. `GET /admin/ontology/
 values the runs could not fill an ontology field from, read from the uploader's `unmapped_value`
 table, so it answers without a run; [`docs/ontology-mapping.md`](docs/ontology-mapping.md) covers
 how a run writes it. `GET /admin/extraction/schema` serves the target schema biobank_api publishes
-for extraction files, the embedded file byte for byte - see [`docs/extraction.md`](docs/extraction.md).
+for extraction files, the embedded file byte for byte, and `GET /admin/extraction/gaps` the gap list of
+the latest finished ingest that ran the extraction engine - see [`docs/extraction.md`](docs/extraction.md).
 
 ## Tests
 

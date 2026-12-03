@@ -139,7 +139,9 @@ Schema v2 - and biobank_api serves its own at `GET /admin/extraction/schema`. It
 `BIOBANK_SOURCE=extraction`, biobank_api's engine-backed `ExtractionPatientSource` sits behind the
 unchanged `IPatientExportSource` port and binds each patient record, with the samples and specimens the
 engine read under it, through the domain's `Create(...)` factories; it does not yet fold a patient across
-weekly files, so the XML reader stays the default. [`docs/extraction.md`](docs/extraction.md)
+weekly files, so the XML reader stays the default. Each engine ingest records the extraction file's hash and
+a gap list - the columns the file has no line for, and the mapped lines that found nothing - in its run log
+(`ingest_run_extraction` and its gap rows), served at `GET /admin/extraction/gaps`. [`docs/extraction.md`](docs/extraction.md)
 covers the engine, the target schema and the extraction file format.
 
 ## Sync flow

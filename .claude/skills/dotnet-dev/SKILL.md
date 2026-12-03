@@ -160,6 +160,14 @@ public mapper signatures stable and cover every field with a round-trip / record
 `*MapperTests` / `*FieldParityTests`). Reconstitute aggregates through their internal constructor; don't
 re-run `Create` validation on data already persisted.
 
+**Repositories never map.** Every translation between an EF entity and a domain or Application type - an
+aggregate, or a run log's flat record - lives in an `internal static class <Thing>Mapper` in
+`*.Infrastructure/Mapping/` (`PatientMapper`, biobank_api's `IngestRunMapper`). A repository only queries,
+tracks and saves, and calls the mapper; it builds no `new IngestRun(...)` and copies no field onto an
+entity. A row the repository updates in place gets a mapper method that writes onto it
+(`IngestRunMapper.ApplyResult`). Still mapping inline, to be moved: sequencing_api's
+`SqlIngestRunRepository` and the uploader's `SyncRunRepository` and `SqlUnmappedValueRepository`.
+
 **API endpoints are Minimal API.** An endpoint only builds a Command/Query, calls `ISender`, and maps the
 `ErrorOr` to HTTP via `ErrorResults`. Work that must outlive the request - a catalogue sync, an ingest - goes
 to the host's singleton runner instead (`Scheduling/SyncRunner`, `Scheduling/IngestionRunner`): the runner
@@ -176,7 +184,7 @@ consumers), enum values included - write them with
    rule is deliberately relaxed, so a route and its wire shape change together.
 2. **A hand-written `internal static class <Thing>ResponseMapper` in `Web/Mapping/`** projects the
    domain/application type onto it - `PatientResponseMapper`, `SequencingResponseMapper`,
-   `SummaryResponseMapper`, `IngestStatusResponseMapper` (both APIs), and the uploader host's
+   `SummaryResponseMapper`, `IngestStatusResponseMapper` (both APIs), biobank_api's `ExtractionGapsResponseMapper`, and the uploader host's
    `SyncStatusResponseMapper`. Plain static `ToResponse` overloads, public entry
    point plus private ones per child type.
    **The one exception is `GET /admin/extraction/schema`**, which serves the embedded target schema, a Frictionless

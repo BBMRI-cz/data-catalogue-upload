@@ -11,7 +11,7 @@ namespace BiobankApi.IntegrationTests;
 /// </summary>
 public sealed class ScheduledIngestTests
 {
-    private static ExportParseResult NoPatients() => new([], []);
+    private static ExportParseResult NoPatients() => new([], [], Extraction: null);
 
     [Fact]
     public async Task TheScheduleRunsAnIngestToTheEndWhenNothingElseIs()

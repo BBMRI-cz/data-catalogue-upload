@@ -26,7 +26,7 @@ public sealed class IngestThenListEndToEndTests
     public async Task IngestThenListServesStoredPatientFromDatabase()
     {
         var patient = FullyPopulatedPatient();
-        var source = new FakePatientExportSource(new ExportParseResult([patient], []));
+        var source = new FakePatientExportSource(new ExportParseResult([patient], [], Extraction: null));
         using var factory = new BiobankWebApplicationFactory(source);
         using var client = factory.CreateClientWithSchema();
 

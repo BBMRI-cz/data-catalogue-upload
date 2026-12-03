@@ -51,7 +51,7 @@ internal sealed class IngestExportsCommandHandler
         // Parse failures and per-patient persistence failures are both reported, not fatal.
         var errors = result.Errors.Concat(saveErrors).ToList();
         var ingested = result.Patients.Count - saveErrors.Count;
-        var ingest = new IngestExportsCommandResult(ingested, errors.Count, errors);
+        var ingest = new IngestExportsCommandResult(ingested, errors.Count, errors, result.Extraction);
         await _runs.FinishAsync(runId, ingest, cancellationToken);
         return ingest;
     }

@@ -36,6 +36,7 @@ RUN_MIGRATIONS=true POSTGRES_PORT=5433 \
 curl -X POST http://localhost:8001/admin/ingest     # 202: started in the background
 curl http://localhost:8001/admin/ingest             # {"running": ..., "last_run": {...}}
 curl http://localhost:8001/admin/extraction/schema  # its target schema: the columns it stores, in Table Schema v2
+curl http://localhost:8001/admin/extraction/gaps    # what the extraction file left undone (after an engine ingest)
 
 # point the sync service at a catalogue: copy .env.example to .env and fill in CATALOGUE_TOKEN
 cp .env.example .env

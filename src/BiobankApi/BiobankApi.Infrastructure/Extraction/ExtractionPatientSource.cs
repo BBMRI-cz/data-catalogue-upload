@@ -1,4 +1,5 @@
 using BiobankApi.Application.Abstractions.Export;
+using BiobankApi.Application.Abstractions.Extraction;
 using BiobankApi.Domain.Patients;
 using ErrorOr;
 using ExtractionEngine;
@@ -66,6 +67,16 @@ internal sealed class ExtractionPatientSource : IPatientExportSource
         }
 
         // In file order, as the XML reader reports them, whichever step failed.
-        return new ExportParseResult(patients, [.. errors.OrderBy(error => error.Reference, StringComparer.Ordinal)]);
+        return new ExportParseResult(
+            patients,
+            [.. errors.OrderBy(error => error.Reference, StringComparer.Ordinal)],
+            Report(extracted.Value));
     }
+
+    private static ExtractionReport Report(ExtractionResult extracted) => new(
+        extracted.FileHash,
+        extracted.Source,
+        new ExtractionGaps(
+            extracted.Gaps.Undecided,
+            [.. extracted.Gaps.FoundNothing.Select(gap => new ExtractionEmptyColumn(gap.Column, gap.Records, gap.Empty))]));
 }
