@@ -22,9 +22,13 @@ internal static class AdminEndpoints
         // (no finished_at yet) or one that never finished (no finished_at, and nothing running).
         app.MapGet("/admin/sync", async (SyncRunner runner, ISender sender, CancellationToken cancellationToken) =>
         {
+            // Asked before the run log is read: a sync writes its finished row before it lets go of the
+            // runner, so "not running" seen first means the read below sees that row. Asked after, a
+            // sync finishing in between would answer "not running" with its unfinished row.
+            var running = runner.IsRunning;
             var result = await sender.Send(new GetLatestSyncRunQuery(), cancellationToken);
             return result.Match(
-                latest => Results.Ok(SyncStatusResponseMapper.ToResponse(runner.IsRunning, latest)),
+                latest => Results.Ok(SyncStatusResponseMapper.ToResponse(running, latest)),
                 ErrorResults.Problem);
         })
         .WithTags("admin");
