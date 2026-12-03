@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using BiobankApi.Application.Abstractions.Export;
+using BiobankApi.Application.Abstractions.Extraction;
 using BiobankApi.Domain;
 using BiobankApi.Domain.Patients;
 using BiobankApi.Infrastructure.Extraction;
@@ -128,6 +130,27 @@ public sealed class ExtractionPatientSourceTests
         var error = Assert.Single(result.Errors);
         Assert.Equal("BBM230301230001-000001.XML", error.Reference);
         Assert.Equal(expected.Reason, error.Reason);
+    }
+
+    [Fact]
+    public void ReportsTheExtractionFileItRanAndTheGapsItLeft()
+    {
+        using var exports = new ExportDirectory().WithRecorded("02_sts_only.xml");
+
+        var report = Parse(exports).Extraction;
+
+        Assert.NotNull(report);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(MmciExtractionFile))), report.FileHash);
+        Assert.Equal("mmci", report.Source);
+
+        // Every patient column has a line; no sample or specimen column has one yet, bar the key the engine fills.
+        Assert.Contains("tissue_sample.material_type", report.Gaps.Undecided);
+        Assert.Contains("diagnostic_specimen.taking_date", report.Gaps.Undecided);
+        Assert.DoesNotContain(report.Gaps.Undecided, column => column.StartsWith("patient.", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Gaps.Undecided, column => column.EndsWith(".patient_id", StringComparison.Ordinal));
+
+        // This export's patient lists no accession numbers.
+        Assert.Equal([new ExtractionEmptyColumn("patient.accession_numbers", Records: 1, Empty: 1)], report.Gaps.FoundNothing);
     }
 
     [Fact]

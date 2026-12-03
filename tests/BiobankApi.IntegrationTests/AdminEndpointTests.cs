@@ -16,7 +16,8 @@ public sealed class AdminEndpointTests
 {
     private static ExportParseResult TwoPatientsAndOneBrokenRecord() => new(
         [PatientAggregate.Create("P1").Value, PatientAggregate.Create("P2").Value],
-        [new ExportParseError("fake", "bad.xml", "broken record")]);
+        [new ExportParseError("fake", "bad.xml", "broken record")],
+        Extraction: null);
 
     [Fact]
     public async Task BeforeTheFirstIngestThereIsNothingToReport()
@@ -47,6 +48,7 @@ public sealed class AdminEndpointTests
         Assert.Equal("fake", error.GetProperty("source").GetString());
         Assert.Equal("bad.xml", error.GetProperty("reference").GetString());
         Assert.Equal("broken record", error.GetProperty("reason").GetString());
+        Assert.Equal(JsonValueKind.Null, run.GetProperty("extraction_file_hash").ValueKind);
     }
 
     [Fact]

@@ -65,6 +65,66 @@ namespace BiobankApi.Infrastructure.Persistence.Migrations
                     b.ToTable("diagnostic_specimen", (string)null);
                 });
 
+            modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.ExtractionEmptyColumnEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Column")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Empty")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("IngestRunId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Records")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IngestRunId", "Position")
+                        .IsUnique();
+
+                    b.ToTable("extraction_empty_column", (string)null);
+                });
+
+            modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.ExtractionUndecidedColumnEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Column")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("IngestRunId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IngestRunId", "Position")
+                        .IsUnique();
+
+                    b.ToTable("extraction_undecided_column", (string)null);
+                });
+
             modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.GenomeSampleEntity", b =>
                 {
                     b.Property<long>("Id")
@@ -149,6 +209,24 @@ namespace BiobankApi.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("ingest_run", (string)null);
+                });
+
+            modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.IngestRunExtractionEntity", b =>
+                {
+                    b.Property<string>("IngestRunId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FileHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("IngestRunId");
+
+                    b.ToTable("ingest_run_extraction", (string)null);
                 });
 
             modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.PatientEntity", b =>
@@ -318,11 +396,38 @@ namespace BiobankApi.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.ExtractionEmptyColumnEntity", b =>
+                {
+                    b.HasOne("BiobankApi.Infrastructure.Persistence.Entities.IngestRunExtractionEntity", null)
+                        .WithMany("EmptyColumns")
+                        .HasForeignKey("IngestRunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.ExtractionUndecidedColumnEntity", b =>
+                {
+                    b.HasOne("BiobankApi.Infrastructure.Persistence.Entities.IngestRunExtractionEntity", null)
+                        .WithMany("UndecidedColumns")
+                        .HasForeignKey("IngestRunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.GenomeSampleEntity", b =>
                 {
                     b.HasOne("BiobankApi.Infrastructure.Persistence.Entities.PatientEntity", null)
                         .WithMany("GenomeSamples")
                         .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.IngestRunExtractionEntity", b =>
+                {
+                    b.HasOne("BiobankApi.Infrastructure.Persistence.Entities.IngestRunEntity", null)
+                        .WithOne("Extraction")
+                        .HasForeignKey("BiobankApi.Infrastructure.Persistence.Entities.IngestRunExtractionEntity", "IngestRunId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
@@ -343,6 +448,18 @@ namespace BiobankApi.Infrastructure.Persistence.Migrations
                         .HasForeignKey("PatientId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.IngestRunEntity", b =>
+                {
+                    b.Navigation("Extraction");
+                });
+
+            modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.IngestRunExtractionEntity", b =>
+                {
+                    b.Navigation("EmptyColumns");
+
+                    b.Navigation("UndecidedColumns");
                 });
 
             modelBuilder.Entity("BiobankApi.Infrastructure.Persistence.Entities.PatientEntity", b =>

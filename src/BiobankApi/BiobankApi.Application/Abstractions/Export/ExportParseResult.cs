@@ -1,3 +1,4 @@
+using BiobankApi.Application.Abstractions.Extraction;
 using BiobankApi.Domain.Patients;
 
 namespace BiobankApi.Application.Abstractions.Export;
@@ -6,6 +7,8 @@ namespace BiobankApi.Application.Abstractions.Export;
 /// The outcome of parsing one export source: the patients that validated successfully and the
 /// records that failed. Invalid records are reported here, never silently dropped.
 /// </summary>
+/// <param name="Extraction">The extraction file the engine ran and the gaps it left; null from the XML reader.</param>
 public sealed record ExportParseResult(
     IReadOnlyList<PatientAggregate> Patients,
-    IReadOnlyList<ExportParseError> Errors);
+    IReadOnlyList<ExportParseError> Errors,
+    ExtractionReport? Extraction);

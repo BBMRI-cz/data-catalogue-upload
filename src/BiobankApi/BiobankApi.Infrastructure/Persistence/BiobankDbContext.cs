@@ -43,6 +43,43 @@ public sealed class BiobankDbContext : DbContext
         {
             builder.ToTable("ingest_run");
             builder.HasKey(run => run.Id);
+            builder.HasOne(run => run.Extraction)
+                .WithOne()
+                .HasForeignKey<IngestRunExtractionEntity>(extraction => extraction.IngestRunId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<IngestRunExtractionEntity>(builder =>
+        {
+            // Keyed on the run, which makes it one-to-one: an engine ingest has a row, an XML one none.
+            builder.ToTable("ingest_run_extraction");
+            builder.HasKey(extraction => extraction.IngestRunId);
+            builder.HasMany(extraction => extraction.UndecidedColumns)
+                .WithOne()
+                .HasForeignKey(column => column.IngestRunId)
+                .OnDelete(DeleteBehavior.Cascade);
+            builder.HasMany(extraction => extraction.EmptyColumns)
+                .WithOne()
+                .HasForeignKey(column => column.IngestRunId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // The gap lists are ordered, so a run cannot hold two entries at one position - and the order has
+        // to be restored explicitly on the way out.
+        modelBuilder.Entity<ExtractionUndecidedColumnEntity>(builder =>
+        {
+            builder.ToTable("extraction_undecided_column");
+            builder.HasKey(column => column.Id);
+            builder.Property(column => column.Id).ValueGeneratedOnAdd();
+            builder.HasIndex(column => new { column.IngestRunId, column.Position }).IsUnique();
+        });
+
+        modelBuilder.Entity<ExtractionEmptyColumnEntity>(builder =>
+        {
+            builder.ToTable("extraction_empty_column");
+            builder.HasKey(column => column.Id);
+            builder.Property(column => column.Id).ValueGeneratedOnAdd();
+            builder.HasIndex(column => new { column.IngestRunId, column.Position }).IsUnique();
         });
 
         modelBuilder.Entity<PatientEntity>(builder =>

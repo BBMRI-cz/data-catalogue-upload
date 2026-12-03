@@ -15,4 +15,7 @@ public sealed class IngestRunEntity
     /// queried into, so a JSON text column rather than a child table.
     /// </summary>
     public string Errors { get; set; } = "[]";
+
+    /// <summary>What the extraction engine ran and left undone; null for an ingest through the XML reader.</summary>
+    public IngestRunExtractionEntity? Extraction { get; set; }
 }

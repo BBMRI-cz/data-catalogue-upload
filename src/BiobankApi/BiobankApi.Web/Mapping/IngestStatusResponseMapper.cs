@@ -18,7 +18,8 @@ internal static class IngestStatusResponseMapper
         run.Failure,
         run.Ingested,
         run.Failed,
-        [.. run.Errors.Select(ToResponse)]);
+        [.. run.Errors.Select(ToResponse)],
+        run.Extraction?.FileHash);
 
     private static IngestErrorResponse ToResponse(ExportParseError error) =>
         new(error.Source, error.Reference, error.Reason);

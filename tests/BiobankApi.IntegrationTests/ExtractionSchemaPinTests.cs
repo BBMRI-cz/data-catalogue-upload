@@ -17,8 +17,10 @@ namespace BiobankApi.IntegrationTests;
 /// </summary>
 public sealed class ExtractionSchemaPinTests
 {
-    // The run log records what an ingest did; it is not data an extraction file fills.
-    private static readonly string[] NotExtracted = ["ingest_run"];
+    // The run log - an ingest, and what its extraction file ran and left undone - records what an ingest
+    // did; it is not data an extraction file fills.
+    private static readonly string[] NotExtracted =
+        ["ingest_run", "ingest_run_extraction", "extraction_undecided_column", "extraction_empty_column"];
 
     private static readonly string[] ChildTables = ["tissue_sample", "serum_sample", "genome_sample", "diagnostic_specimen"];
 

@@ -1,4 +1,5 @@
 using BiobankApi.Application.Abstractions.Export;
+using BiobankApi.Application.Abstractions.Extraction;
 
 namespace BiobankApi.Application.Features.Ingest;
 
@@ -6,4 +7,9 @@ namespace BiobankApi.Application.Features.Ingest;
 /// The result of an <see cref="IngestExportsCommand"/>: how many patients were persisted, how many
 /// records failed, and the per-failure details so invalid records are reported, not silently dropped.
 /// </summary>
-public sealed record IngestExportsCommandResult(int Ingested, int Failed, IReadOnlyList<ExportParseError> Errors);
+/// <param name="Extraction">The extraction file the engine ran and the gaps it left; null from the XML reader.</param>
+public sealed record IngestExportsCommandResult(
+    int Ingested,
+    int Failed,
+    IReadOnlyList<ExportParseError> Errors,
+    ExtractionReport? Extraction);

@@ -1,7 +1,6 @@
-using System.Text.Json;
-using BiobankApi.Application.Abstractions.Export;
 using BiobankApi.Application.Abstractions.Repositories;
 using BiobankApi.Application.Features.Ingest;
+using BiobankApi.Infrastructure.Mapping;
 using BiobankApi.Infrastructure.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -29,9 +28,7 @@ internal sealed class SqlIngestRunRepository : IIngestRunRepository
     {
         var run = await FindStartedAsync(runId, cancellationToken);
         run.FinishedAt = _timeProvider.GetUtcNow();
-        run.Ingested = result.Ingested;
-        run.Failed = result.Failed;
-        run.Errors = JsonSerializer.Serialize(result.Errors);
+        IngestRunMapper.ApplyResult(run, result);
         await _context.SaveChangesAsync(cancellationToken);
     }
 
@@ -52,21 +49,34 @@ internal sealed class SqlIngestRunRepository : IIngestRunRepository
             .AsNoTracking()
             .Select(run => new { run.Id, run.StartedAt })
             .ToListAsync(cancellationToken);
-        var latest = starts.MaxBy(run => run.StartedAt);
-        if (latest is null)
+        return await ReadAsync(starts.MaxBy(run => run.StartedAt)?.Id, cancellationToken);
+    }
+
+    public async Task<IngestRun?> GetLatestWithGapsAsync(CancellationToken cancellationToken)
+    {
+        // Picked in memory too, for the same reason as GetLatestAsync.
+        var finishes = await _context.IngestRuns
+            .AsNoTracking()
+            .Where(run => run.FinishedAt != null && run.Extraction != null)
+            .Select(run => new { run.Id, run.FinishedAt })
+            .ToListAsync(cancellationToken);
+        return await ReadAsync(finishes.MaxBy(run => run.FinishedAt)?.Id, cancellationToken);
+    }
+
+    private async Task<IngestRun?> ReadAsync(string? runId, CancellationToken cancellationToken)
+    {
+        if (runId is null)
         {
             return null;
         }
 
-        var entity = await _context.IngestRuns.AsNoTracking().SingleAsync(run => run.Id == latest.Id, cancellationToken);
-        return new IngestRun(
-            entity.Id,
-            entity.StartedAt,
-            entity.FinishedAt,
-            entity.Failure,
-            entity.Ingested,
-            entity.Failed,
-            JsonSerializer.Deserialize<List<ExportParseError>>(entity.Errors) ?? []);
+        var entity = await _context.IngestRuns
+            .AsNoTracking()
+            .Include(run => run.Extraction).ThenInclude(extraction => extraction!.UndecidedColumns)
+            .Include(run => run.Extraction).ThenInclude(extraction => extraction!.EmptyColumns)
+            .AsSplitQuery()
+            .SingleAsync(run => run.Id == runId, cancellationToken);
+        return IngestRunMapper.ToRun(entity);
     }
 
     private async Task<IngestRunEntity> FindStartedAsync(string runId, CancellationToken cancellationToken) =>
