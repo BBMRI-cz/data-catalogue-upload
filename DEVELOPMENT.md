@@ -145,8 +145,9 @@ the latest finished ingest that ran the extraction engine - see [`docs/extractio
   serve).
 - `ExtractionEngine.UnitTests` - the shared extraction engine: its target schema parser over schemas
   held in memory (every supported type and key, and every load error), and its entry point over
-  extraction files and XML data files in a throwaway directory (every decoding step and type, list and
-  first-match selection, record errors, and the errors that stop a run).
+  extraction files and XML data files in a throwaway directory (every load check, against the extraction
+  file's JSON Schema and the target schema; every decoding step and type, list and first-match selection,
+  record errors, and the errors that stop a run).
 - `TrainingSeeder.IntegrationTests` - the training seeder against SQLite through both services' real
   repositories: every record valid, the same rows for the same seed, a non-empty database left alone,
   and the migrations in step with the model the seeder writes through.

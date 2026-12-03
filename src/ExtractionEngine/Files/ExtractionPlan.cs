@@ -7,7 +7,7 @@ namespace ExtractionEngine.Files;
 /// <summary>An extraction file as the engine runs it: parsed, and tied to the target schema's tables and columns.</summary>
 /// <param name="Source">The source the extraction file reads.</param>
 /// <param name="Inputs">The inputs, each a set of data files one reader reads.</param>
-/// <param name="Tables">The top-level tables the file maps, each read from one input.</param>
+/// <param name="Tables">The top-level tables the file maps, each read from one input, with the tables read under them.</param>
 /// <param name="Undecided">The target schema's columns, as <c>table.column</c>, that the file has no line for
 /// and the engine does not fill: the gap list's <c>undecided</c>.</param>
 internal sealed record ExtractionPlan(
@@ -27,13 +27,22 @@ internal sealed record InputPlan(
     string FilePattern,
     XmlNamespaceManager Namespaces);
 
-/// <summary>A top-level table: a record for each element <see cref="RecordPath"/> matches in each data file of <see cref="Input"/>.</summary>
+/// <summary>
+/// A table: a record for each element <see cref="RecordPath"/> matches - in each data file of
+/// <see cref="Input"/> for a top-level table, and relative to each record of its parent table for a
+/// child table, which is read from its parent's input.
+/// </summary>
 /// <param name="Columns">The <c>mapped</c> lines; every other column of the table is left empty.</param>
+/// <param name="ParentKeys">A child table's foreign keys to its parent table, whose columns the engine
+/// fills from the parent record; empty for a top-level table.</param>
+/// <param name="Children">The tables read under each of this table's records.</param>
 internal sealed record TablePlan(
     SchemaTable Table,
     InputPlan Input,
     string RecordPath,
-    IReadOnlyList<ColumnPlan> Columns);
+    IReadOnlyList<ColumnPlan> Columns,
+    IReadOnlyList<SchemaForeignKey> ParentKeys,
+    IReadOnlyList<TablePlan> Children);
 
 /// <summary>A <c>mapped</c> line: where its column's value comes from and how the source spells it.</summary>
 /// <param name="Select">An XPath relative to the record.</param>

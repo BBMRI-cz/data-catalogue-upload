@@ -50,6 +50,257 @@
           "about": "Each <Number> in the <AccessionNumbers> directly under <patient>; the sample-level ones belong to the samples."
         }
       }
+    },
+    "tissue_sample": {
+      "record": { "path": "bbm:LTS/bbm:tissue" },
+      "columns": {
+        "sample_id": {
+          "decision": "mapped",
+          "select": "@sampleId",
+          "about": "The sampleId attribute of <tissue>, the biobank's id for the sample, shared by every row the sample spans."
+        },
+        "material_type": {
+          "decision": "mapped",
+          "select": "bbm:materialType",
+          "about": "The <materialType> of <tissue>, the biobank's material code, kept as written."
+        },
+        "event_number": {
+          "decision": "mapped",
+          "select": "@number",
+          "about": "The number attribute of <tissue>, the collection event's number."
+        },
+        "collection_year": {
+          "decision": "mapped",
+          "select": "@year",
+          "about": "The year attribute of <tissue>, the year the sample was collected."
+        },
+        "biopsy": {
+          "decision": "mapped",
+          "select": "@biopsy",
+          "null_values": ["-"],
+          "about": "The biopsy attribute of <tissue>, the pathology case; MMCI writes - when there is none."
+        },
+        "predictive_number": {
+          "decision": "mapped",
+          "select": "@predictive_number",
+          "null_values": ["-"],
+          "about": "The predictive_number attribute of <tissue>, the predictive-medicine case; MMCI writes - when there is none."
+        },
+        "samples_no": {
+          "decision": "mapped",
+          "select": "bbm:samplesNo",
+          "about": "The <samplesNo> of <tissue>, how many aliquots the sample was divided into."
+        },
+        "available_samples_no": {
+          "decision": "mapped",
+          "select": "bbm:availableSamplesNo",
+          "about": "The <availableSamplesNo> of <tissue>, how many aliquots are left."
+        },
+        "accession_numbers": {
+          "decision": "mapped",
+          "select": "bbm:AccessionNumbers/bbm:Number",
+          "about": "Each <Number> in the <AccessionNumbers> directly under <tissue>."
+        },
+        "diagnosis": {
+          "decision": "mapped",
+          "select": "bbm:diagnosis",
+          "about": "The <diagnosis> of <tissue>, an ICD-10 code written without a dot."
+        },
+        "p_tnm": {
+          "decision": "mapped",
+          "select": "bbm:pTNM",
+          "about": "The <pTNM> of <tissue>, the pathological TNM staging, kept as the pathologist wrote it."
+        },
+        "morphology": {
+          "decision": "mapped",
+          "select": "bbm:morphology",
+          "about": "The <morphology> of <tissue>, an ICD-O-3 morphology code."
+        },
+        "cut_time": {
+          "decision": "mapped",
+          "select": "bbm:cutTime",
+          "about": "The <cutTime> of <tissue>, an xs:dateTime."
+        },
+        "freeze_time": {
+          "decision": "mapped",
+          "select": "bbm:freezeTime",
+          "about": "The <freezeTime> of <tissue>, an xs:dateTime."
+        },
+        "retrieved": {
+          "decision": "mapped",
+          "select": "bbm:retrieved",
+          "about": "The <retrieved> of <tissue>, written operational or unknown."
+        }
+      }
+    },
+    "serum_sample": {
+      "record": { "path": "bbm:LTS/bbm:serum" },
+      "columns": {
+        "sample_id": {
+          "decision": "mapped",
+          "select": "@sampleId",
+          "about": "The sampleId attribute of <serum>, the biobank's id for the sample, shared by every row the sample spans."
+        },
+        "material_type": {
+          "decision": "mapped",
+          "select": "bbm:materialType",
+          "about": "The <materialType> of <serum>, the biobank's material code, kept as written."
+        },
+        "event_number": {
+          "decision": "mapped",
+          "select": "@number",
+          "about": "The number attribute of <serum>, the collection event's number."
+        },
+        "collection_year": {
+          "decision": "mapped",
+          "select": "@year",
+          "about": "The year attribute of <serum>, the year the sample was collected."
+        },
+        "biopsy": {
+          "decision": "mapped",
+          "select": "@biopsy",
+          "null_values": ["-"],
+          "about": "The biopsy attribute of <serum>, the pathology case; MMCI writes - when there is none."
+        },
+        "predictive_number": {
+          "decision": "mapped",
+          "select": "@predictive_number",
+          "null_values": ["-"],
+          "about": "The predictive_number attribute of <serum>, the predictive-medicine case; MMCI writes - when there is none."
+        },
+        "samples_no": {
+          "decision": "mapped",
+          "select": "bbm:samplesNo",
+          "about": "The <samplesNo> of <serum>, how many aliquots the sample was divided into."
+        },
+        "available_samples_no": {
+          "decision": "mapped",
+          "select": "bbm:availableSamplesNo",
+          "about": "The <availableSamplesNo> of <serum>, how many aliquots are left."
+        },
+        "accession_numbers": {
+          "decision": "mapped",
+          "select": "bbm:AccessionNumbers/bbm:Number",
+          "about": "Each <Number> in the <AccessionNumbers> directly under <serum>."
+        },
+        "diagnosis": {
+          "decision": "mapped",
+          "select": "bbm:diagnosis",
+          "about": "The <diagnosis> of <serum>, an ICD-10 code written without a dot."
+        },
+        "taking_date": {
+          "decision": "mapped",
+          "select": "bbm:takingDate",
+          "about": "The <takingDate> of <serum>, an xs:date or xs:dateTime."
+        },
+        "retrieved": {
+          "decision": "mapped",
+          "select": "bbm:retrieved",
+          "about": "The <retrieved> of <serum>, written operational or unknown."
+        }
+      }
+    },
+    "genome_sample": {
+      "record": { "path": "bbm:LTS/bbm:genome" },
+      "columns": {
+        "sample_id": {
+          "decision": "mapped",
+          "select": "@sampleId",
+          "about": "The sampleId attribute of <genome>, the biobank's id for the sample, shared by every row the sample spans."
+        },
+        "material_type": {
+          "decision": "mapped",
+          "select": "bbm:materialType",
+          "about": "The <materialType> of <genome>, the biobank's material code, kept as written."
+        },
+        "event_number": {
+          "decision": "mapped",
+          "select": "@number",
+          "about": "The number attribute of <genome>, the collection event's number."
+        },
+        "collection_year": {
+          "decision": "mapped",
+          "select": "@year",
+          "about": "The year attribute of <genome>, the year the sample was collected."
+        },
+        "biopsy": {
+          "decision": "mapped",
+          "select": "@biopsy",
+          "null_values": ["-"],
+          "about": "The biopsy attribute of <genome>, the pathology case; MMCI writes - when there is none."
+        },
+        "predictive_number": {
+          "decision": "mapped",
+          "select": "@predictive_number",
+          "null_values": ["-"],
+          "about": "The predictive_number attribute of <genome>, the predictive-medicine case; MMCI writes - when there is none."
+        },
+        "samples_no": {
+          "decision": "mapped",
+          "select": "bbm:samplesNo",
+          "about": "The <samplesNo> of <genome>, how many aliquots the sample was divided into."
+        },
+        "available_samples_no": {
+          "decision": "mapped",
+          "select": "bbm:availableSamplesNo",
+          "about": "The <availableSamplesNo> of <genome>, how many aliquots are left."
+        },
+        "accession_numbers": {
+          "decision": "mapped",
+          "select": "bbm:AccessionNumbers/bbm:Number",
+          "about": "Each <Number> in the <AccessionNumbers> directly under <genome>."
+        },
+        "taking_date": {
+          "decision": "mapped",
+          "select": "bbm:takingDate",
+          "about": "The <takingDate> of <genome>, an xs:date or xs:dateTime."
+        },
+        "retrieved": {
+          "decision": "mapped",
+          "select": "bbm:retrieved",
+          "about": "The <retrieved> of <genome>, written operational or unknown."
+        }
+      }
+    },
+    "diagnostic_specimen": {
+      "record": { "path": ".//bbm:diagnosisMaterial" },
+      "columns": {
+        "sample_id": {
+          "decision": "mapped",
+          "select": "@sampleId",
+          "about": "The sampleId attribute of <diagnosisMaterial>, the hospital's id for the specimen."
+        },
+        "specimen_number": {
+          "decision": "mapped",
+          "select": "@number",
+          "about": "The number attribute of <diagnosisMaterial>, the hospital's number for the specimen."
+        },
+        "year": {
+          "decision": "mapped",
+          "select": "@year",
+          "about": "The year attribute of <diagnosisMaterial>, the year the specimen was taken."
+        },
+        "material_type": {
+          "decision": "mapped",
+          "select": "bbm:materialType",
+          "about": "The <materialType> of <diagnosisMaterial>, the hospital's specimen code, kept as written."
+        },
+        "diagnosis": {
+          "decision": "mapped",
+          "select": "bbm:diagnosis",
+          "about": "The <diagnosis> of <diagnosisMaterial>, an ICD-10 code written without a dot."
+        },
+        "taking_date": {
+          "decision": "mapped",
+          "select": "bbm:takingDate",
+          "about": "The <takingDate> of <diagnosisMaterial>, an xs:dateTime."
+        },
+        "retrieved": {
+          "decision": "mapped",
+          "select": "bbm:retrieved",
+          "about": "The <retrieved> of <diagnosisMaterial>, written operational or unknown."
+        }
+      }
     }
   }
 }

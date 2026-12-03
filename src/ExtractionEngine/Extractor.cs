@@ -51,11 +51,9 @@ public static class Extractor
 
         var records = new List<ExtractedRecord>();
         var errors = new List<RecordError>();
-        var foundNothing = new List<EmptyColumn>();
+        var tallies = new Dictionary<string, ColumnTally>(StringComparer.Ordinal);
         foreach (var table in plan.Value.Tables)
         {
-            var tableRecords = 0;
-            var found = new HashSet<string>(StringComparer.Ordinal);
             foreach (var dataFile in dataFiles[table.Input])
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -69,74 +67,44 @@ public static class Extractor
 
                 foreach (var raw in read.Value)
                 {
-                    tableRecords++;
-                    var record = Assemble(table, dataFile, raw, errors, found);
+                    var record = Assemble(dataFile, raw, errors, tallies);
                     if (record is not null)
                     {
                         records.Add(record);
                     }
                 }
             }
-
-            foundNothing.AddRange(FoundNothing(table, tableRecords, found));
         }
 
-        return new ExtractionResult(plan.Value.Source, file.Sha256, records, errors, new GapList(plan.Value.Undecided, foundNothing));
+        var foundNothing = plan.Value.Tables.SelectMany(table => FoundNothing(table, tallies));
+        return new ExtractionResult(plan.Value.Source, file.Sha256, records, errors, new GapList(plan.Value.Undecided, [.. foundNothing]));
     }
 
     /// <summary>
-    /// The table's mapped lines, in the target schema's order, that are not in <paramref name="found"/>:
-    /// every record the table read left them empty. None when it read no records.
+    /// The table's mapped lines, in the target schema's order, that no record it read found a value for:
+    /// every one of those records left them empty. None when it read no records.
     /// </summary>
-    private static IEnumerable<EmptyColumn> FoundNothing(TablePlan table, int records, HashSet<string> found) =>
-        records == 0
+    private static IEnumerable<EmptyColumn> FoundNothing(TablePlan table, Dictionary<string, ColumnTally> tallies) =>
+        !tallies.TryGetValue(table.Table.Name, out var tally)
             ? []
             : table.Table.Fields
-                .Where(field => !found.Contains(field.Name) && table.Columns.Any(column => column.Field.Name == field.Name))
-                .Select(field => new EmptyColumn(GapList.Column(table.Table.Name, field.Name), records, Empty: records));
+                .Where(field => !tally.Found.Contains(field.Name) && table.Columns.Any(column => column.Field.Name == field.Name))
+                .Select(field => new EmptyColumn(GapList.Column(table.Table.Name, field.Name), tally.Records, Empty: tally.Records));
 
     /// <summary>
-    /// Decodes every mapped column of one record, adding to <paramref name="found"/> each column it found a
-    /// value for. A value that does not decode fails the whole record: it is reported once, naming every
-    /// column that failed, and none of its values is returned - but the source had a value there, so the
-    /// column counts as found.
+    /// Decodes a top-level record and every record read under it. A value that does not decode fails the
+    /// whole top-level record: it is reported once, naming every column that failed, and none of its
+    /// values - nor any of the records under it - is returned.
     /// </summary>
-    private static ExtractedRecord? Assemble(
-        TablePlan table,
-        DataFile dataFile,
-        RawRecord raw,
-        List<RecordError> errors,
-        HashSet<string> found)
+    private static ExtractedRecord? Assemble(DataFile dataFile, RawRecord raw, List<RecordError> errors, Dictionary<string, ColumnTally> tallies)
     {
-        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var field in table.Table.Fields)
-        {
-            values[field.Name] = field.Type is FieldType.List ? Array.Empty<string>() : null;
-        }
-
         var failures = new List<(string Column, string Reason)>();
-        foreach (var column in table.Columns)
-        {
-            var decoded = ValueDecoder.Decode(column, raw.Values[column.Field.Name]);
-            if (decoded.IsError)
-            {
-                failures.Add((column.Field.Name, decoded.FirstError.Description));
-                found.Add(column.Field.Name);
-            }
-            else
-            {
-                values[column.Field.Name] = decoded.Value;
-                if (!IsEmpty(decoded.Value))
-                {
-                    found.Add(column.Field.Name);
-                }
-            }
-        }
+        var record = Decode(dataFile, raw, null, failures, tallies);
 
         switch (failures)
         {
             case []:
-                return new ExtractedRecord(table.Table.Name, dataFile.Name, values, []);
+                return record;
             case [var (column, reason)]:
                 errors.Add(new RecordError(dataFile.Name, column, reason));
                 return null;
@@ -146,10 +114,92 @@ public static class Extractor
         }
     }
 
+    /// <summary>
+    /// Decodes every mapped column of one record, fills its parent keys from
+    /// <paramref name="parentValues"/> - the values of the record it was read under, null for a top-level
+    /// record - then decodes the records read under it; each value that fails is added to
+    /// <paramref name="failures"/>. Each record counts in its table's tally, with every column it found a
+    /// value for - a value that does not decode too, since the source had something there.
+    /// </summary>
+    private static ExtractedRecord Decode(
+        DataFile dataFile,
+        RawRecord raw,
+        IReadOnlyDictionary<string, object?>? parentValues,
+        List<(string Column, string Reason)> failures,
+        Dictionary<string, ColumnTally> tallies)
+    {
+        var table = raw.Table;
+        if (!tallies.TryGetValue(table.Table.Name, out var tally))
+        {
+            tally = new ColumnTally();
+            tallies.Add(table.Table.Name, tally);
+        }
+
+        tally.Records++;
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var field in table.Table.Fields)
+        {
+            values[field.Name] = field.Type is FieldType.List ? Array.Empty<string>() : null;
+        }
+
+        foreach (var column in table.Columns)
+        {
+            var decoded = ValueDecoder.Decode(column, raw.Values[column.Field.Name]);
+            if (decoded.IsError)
+            {
+                // A child record's column is named with its table, so it is never taken for the top-level record's.
+                var name = parentValues is null ? column.Field.Name : $"{table.Table.Name}.{column.Field.Name}";
+                failures.Add((name, decoded.FirstError.Description));
+                tally.Found.Add(column.Field.Name);
+            }
+            else
+            {
+                values[column.Field.Name] = decoded.Value;
+                if (!IsEmpty(decoded.Value))
+                {
+                    tally.Found.Add(column.Field.Name);
+                }
+            }
+        }
+
+        if (parentValues is not null)
+        {
+            FillParentKeys(values, table.ParentKeys, parentValues);
+        }
+
+        var children = raw.Children.Select(child => Decode(dataFile, child, values, failures, tallies)).ToList();
+        return new ExtractedRecord(table.Table.Name, dataFile.Name, values, children);
+    }
+
     private static bool IsEmpty(object? value) => value switch
     {
         null => true,
         IReadOnlyList<string> list => list.Count == 0,
         _ => false,
     };
+
+    /// <summary>
+    /// Fills a child record's parent keys with the values they reference in the record it was read under.
+    /// </summary>
+    private static void FillParentKeys(
+        Dictionary<string, object?> values,
+        IReadOnlyList<SchemaForeignKey> parentKeys,
+        IReadOnlyDictionary<string, object?> parentValues)
+    {
+        foreach (var key in parentKeys)
+        {
+            for (var i = 0; i < key.Fields.Count; i++)
+            {
+                values[key.Fields[i]] = parentValues[key.ReferencedFields[i]];
+            }
+        }
+    }
+
+    /// <summary>What one table's records found: how many it read, and which mapped columns any of them had a value for.</summary>
+    private sealed class ColumnTally
+    {
+        public int Records { get; set; }
+
+        public HashSet<string> Found { get; } = new(StringComparer.Ordinal);
+    }
 }

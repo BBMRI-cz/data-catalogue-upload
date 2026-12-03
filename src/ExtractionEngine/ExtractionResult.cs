@@ -21,7 +21,8 @@ public sealed record ExtractionResult(
 /// or a data file that could not be read at all.
 /// </summary>
 /// <param name="DataFile">The data file, relative to the data directory.</param>
-/// <param name="Column">The column whose value failed; null when the failure is not one column's - a data
-/// file that does not parse, or several columns failing at once, which <paramref name="Reason"/> then names.</param>
+/// <param name="Column">The column whose value failed - named with its table, as <c>table.column</c>, when
+/// it is a child record's; null when the failure is not one column's - a data file that does not
+/// parse, or several columns failing at once, which <paramref name="Reason"/> then names.</param>
 /// <param name="Reason">Why it failed.</param>
 public sealed record RecordError(string DataFile, string? Column, string Reason);

@@ -4,7 +4,9 @@
     The shared extraction engine (#131): reads a source's data files the way an extraction file says,
     against the target schema an API publishes. A library without a domain, referenced only from an API's
     Infrastructure - the one deliberate exception to "no shared project between the services". Keep it
-    free of EF Core, ASP.NET, Mediator and every service: ErrorOr is its only dependency.
+    free of EF Core, ASP.NET, Mediator and every service: ErrorOr, and JsonSchema.Net (with the
+    JsonPointer.Net it brings) for checking an extraction file against its JSON Schema, are its only
+    dependencies.
   -->
   <PropertyGroup>
     <RootNamespace>ExtractionEngine</RootNamespace>
@@ -13,6 +15,12 @@
 
   <ItemGroup>
     <PackageReference Include="ErrorOr" />
+    <PackageReference Include="JsonSchema.Net" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The extraction file's JSON Schema, the first check an extraction file passes when it loads. -->
+    <EmbeddedResource Include="Files\extraction-file.schema.json" LogicalName="extraction-file.schema.json" />
   </ItemGroup>
 
 </Project>

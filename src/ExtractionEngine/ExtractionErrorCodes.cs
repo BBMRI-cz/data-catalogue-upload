@@ -12,8 +12,12 @@ internal static class ExtractionErrorCodes
     public const string InvalidJson = "ExtractionFile.InvalidJson";
     public const string Invalid = "ExtractionFile.Invalid";
     public const string Unsupported = "ExtractionFile.Unsupported";
+    public const string SchemaVersion = "ExtractionFile.SchemaVersion";
     public const string UnknownTable = "ExtractionFile.UnknownTable";
     public const string UnknownColumn = "ExtractionFile.UnknownColumn";
+    public const string RequiredColumnNotMapped = "ExtractionFile.RequiredColumnNotMapped";
+    public const string EngineFilledColumn = "ExtractionFile.EngineFilledColumn";
+    public const string HintDoesNotFit = "ExtractionFile.HintDoesNotFit";
     public const string InvalidSelector = "ExtractionFile.InvalidSelector";
     public const string InvalidMatch = "ExtractionFile.InvalidMatch";
     public const string InputDirectoryMissing = "Extraction.InputDirectoryMissing";

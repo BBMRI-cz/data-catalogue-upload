@@ -18,7 +18,7 @@ internal static class XmlRecordReader
 {
     /// <summary>
     /// Each record of <paramref name="table"/> in the file at <paramref name="path"/>, as the raw text every
-    /// mapped column selected; an error when the file is not well-formed XML.
+    /// mapped column selected, with the records read under it; an error when the file is not well-formed XML.
     /// </summary>
     public static ErrorOr<IReadOnlyList<RawRecord>> Read(string path, TablePlan table)
     {
@@ -32,9 +32,18 @@ internal static class XmlRecordReader
             return Error.Validation(description: exception.Message);
         }
 
+        return Records(document, table);
+    }
+
+    /// <summary>
+    /// Each element <paramref name="table"/>'s record XPath matches with <paramref name="context"/> as
+    /// its context node, with the records of its child tables read relative to it.
+    /// </summary>
+    private static List<RawRecord> Records(XNode context, TablePlan table)
+    {
         var namespaces = table.Input.Namespaces;
         var records = new List<RawRecord>();
-        foreach (var element in Nodes(document.XPathEvaluate(table.RecordPath, namespaces)).OfType<XElement>())
+        foreach (var element in Nodes(context.XPathEvaluate(table.RecordPath, namespaces)).OfType<XElement>())
         {
             var values = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
             foreach (var column in table.Columns)
@@ -42,7 +51,7 @@ internal static class XmlRecordReader
                 values[column.Field.Name] = Text(element.XPathEvaluate(column.Select, namespaces));
             }
 
-            records.Add(new RawRecord(values));
+            records.Add(new RawRecord(table, values, [.. table.Children.SelectMany(child => Records(element, child))]));
         }
 
         return records;
@@ -72,5 +81,11 @@ internal static class XmlRecordReader
     };
 }
 
-/// <summary>A record as a reader read it: every node each mapped column selected, as text, by column name.</summary>
-internal sealed record RawRecord(IReadOnlyDictionary<string, IReadOnlyList<string>> Values);
+/// <summary>
+/// A record as a reader read it: every node each mapped column selected, as text, by column name, and
+/// the records of its child tables, table by table.
+/// </summary>
+internal sealed record RawRecord(
+    TablePlan Table,
+    IReadOnlyDictionary<string, IReadOnlyList<string>> Values,
+    IReadOnlyList<RawRecord> Children);

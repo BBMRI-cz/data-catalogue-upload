@@ -44,7 +44,8 @@ public sealed class ExtractionGapsEndpointTests
         Assert.Equal(run.GetProperty("finished_at").GetDateTimeOffset(), gaps.GetProperty("finished_at").GetDateTimeOffset());
         Assert.Equal("mmci", gaps.GetProperty("source").GetString());
         Assert.Equal(hash, gaps.GetProperty("file_hash").GetString());
-        Assert.Contains("tissue_sample.material_type", gaps.GetProperty("undecided").EnumerateArray().Select(column => column.GetString()));
+        // MMCI's extraction file has a line for every column.
+        Assert.Empty(gaps.GetProperty("undecided").EnumerateArray());
 
         // The export's patient lists no accession numbers.
         var nothing = Assert.Single(gaps.GetProperty("found_nothing").EnumerateArray());

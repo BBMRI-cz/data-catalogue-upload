@@ -121,7 +121,8 @@ exception holds because the engine is shaped so it cannot couple the services:
 - **Referenced only from an API's Infrastructure**, behind that API's own ports - for biobank_api,
   `BiobankApi.Infrastructure`. No Domain, Application or host project references it: the host gets it
   only transitively, to run it, and its code reaches the engine only through those ports.
-- **ErrorOr is its only dependency** - no EF Core, ASP.NET, Mediator or service.
+- **ErrorOr and JsonSchema.Net are its only dependencies** - JsonSchema.Net, with the JsonPointer.Net it
+  brings, to check an extraction file against its JSON Schema; no EF Core, ASP.NET, Mediator or service.
 
 ```mermaid
 flowchart LR
@@ -136,10 +137,11 @@ The engine parses the *target schema* each API publishes - its tables and column
 Schema v2 - and biobank_api serves its own at `GET /admin/extraction/schema`. Its one entry point,
 `Extractor.Extract`, runs an extraction file over a data directory and returns plain records. With
 `BIOBANK_SOURCE=extraction`, biobank_api's engine-backed `ExtractionPatientSource` sits behind the
-unchanged `IPatientExportSource` port and binds each record through `PatientAggregate.Create(...)`; it reads
-the patient header so far, so the XML reader stays the default. Each engine ingest records the extraction
-file's hash and a gap list - the columns the file has no line for, and the mapped lines that found nothing -
-in its run log (`ingest_run_extraction` and its gap rows), served at `GET /admin/extraction/gaps`. [`docs/extraction.md`](docs/extraction.md)
+unchanged `IPatientExportSource` port and binds each patient record, with the samples and specimens the
+engine read under it, through the domain's `Create(...)` factories; it does not yet fold a patient across
+weekly files, so the XML reader stays the default. Each engine ingest records the extraction file's hash and
+a gap list - the columns the file has no line for, and the mapped lines that found nothing - in its run log
+(`ingest_run_extraction` and its gap rows), served at `GET /admin/extraction/gaps`. [`docs/extraction.md`](docs/extraction.md)
 covers the engine, the target schema and the extraction file format.
 
 ## Sync flow

@@ -15,7 +15,10 @@ public sealed class ExtractorTests
 {
     private const string Namespace = "http://example.org/people";
 
-    /// <summary>One top-level table with a column of every type the engine decodes.</summary>
+    /// <summary>
+    /// One top-level table with a column of every type the engine decodes. No column is required, so a
+    /// test maps only the columns it reads; the required-column check is <see cref="ExtractionFileCheckTests"/>'.
+    /// </summary>
     private static readonly TargetSchema Schema = TargetSchema.Parse("""
         {
           "name": "test-api",
@@ -24,7 +27,7 @@ public sealed class ExtractorTests
             "person": {
               "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
               "fields": [
-                { "name": "person_id", "type": "string", "constraints": { "required": true } },
+                { "name": "person_id", "type": "string" },
                 { "name": "nickname", "type": "string" },
                 { "name": "sex", "type": "string", "categories": ["male", "female"] },
                 { "name": "age", "type": "integer" },
@@ -435,18 +438,6 @@ public sealed class ExtractorTests
 
         Assert.True(result.IsError);
         Assert.Equal(code, result.FirstError.Code);
-    }
-
-    [Fact]
-    public void AColumnTheTargetSchemaDoesNotHaveStopsTheExtraction()
-    {
-        using var data = new DataDirectory().With("a.xml", People("""<person id="P1"/>"""));
-
-        var result = TryExtract(data, Lines(("shoe_size", """{ "decision": "mapped", "select": "@shoe" }""")));
-
-        Assert.True(result.IsError);
-        Assert.Equal("ExtractionFile.UnknownColumn", result.FirstError.Code);
-        Assert.Contains("tables.person.columns.shoe_size", result.FirstError.Description, StringComparison.Ordinal);
     }
 
     [Fact]

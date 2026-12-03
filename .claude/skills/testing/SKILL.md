@@ -16,7 +16,7 @@ tests/
 ├── SequencingApi.IntegrationTests   ApiTests, SequencingEndpointTests, AdminEndpointTests, ScheduledIngestTests, IngestRunRepositoryTests, IngestStatusResponseMapperTests, RepositoryTests, MapperTests, StatsReaderTests, MmciSequencingDataSourceTests, IngestEndToEndTests
 ├── Uploader.UnitTests               FingerprintSyncPlannerTests, FingerprintTests, CataloguePatientMapperTests, CatalogueSampleMapperTests, CatalogueSequencingMapperTests, UploaderMapperTests, UploaderMapperFieldParityTests, BiobankMappingTests, SequencingMappingTests, RunCatalogueSyncHandlerTests, TermResolutionTests, UnmappedListTests, RuleMappingTableTests
 ├── Uploader.IntegrationTests        Emx2CatalogueGatewayTests, SyncStateRepositoryTests, SyncStateMappersTests, SyncRunRepositoryTests, UnmappedValueRepositoryTests, MigrationTests, AdminSyncEndpointTests, AdminOntologyEndpointTests, ScheduledSyncTests, SyncStatusResponseMapperTests, UnmappedValuesResponseMapperTests, BiobankFetchTests, BiobankContractParityTests, SequencingFetchTests, SequencingContractParityTests
-├── ExtractionEngine.UnitTests       TargetSchemaTests (the target schema parser: every type, key and load error, from inline JSON), ExtractorTests (the entry point over inline extraction files and XML files in a throwaway DataDirectory: decoding, selection, record errors, run-stopping errors), GapListTests (the gap list the entry point returns: undecided, found_nothing, no value ever in it), ExtractionFileOnDiskTests (the file port's stand-in), EngineSurfaceTests (only the entry point, its inputs and results, the file port and the target schema are public), EngineDependencyTests (ErrorOr is its only dependency)
+├── ExtractionEngine.UnitTests       TargetSchemaTests (the target schema parser: every type, key and load error, from inline JSON), ExtractorTests (the entry point over inline extraction files and XML files in a throwaway DataDirectory: decoding, selection, record errors, run-stopping errors), ChildTableTests (child tables at the entry point: read under their parent, parent keys filled, a child's failure fails its top-level record), ExtractionFileCheckTests (the entry point's load checks, each against its own small target schema: the JSON Schema's shape, source, decision and repeats; the target schema's version, tables and columns, required columns, parent keys and null values that fit), GapListTests (the gap list the entry point returns: undecided, found_nothing, no value ever in it), ExtractionFileOnDiskTests (the file port's stand-in), EngineSurfaceTests (only the entry point, its inputs and results, the file port and the target schema are public), EngineDependencyTests (ErrorOr and JsonSchema.Net are its only dependencies)
 └── TrainingSeeder.IntegrationTests  TrainingSeederTests (the seeder through both APIs' repositories on SQLite: edge cases, same rows per seed, non-empty DB left alone, migrations match the model), PredictiveNumberTests, SeedSettingsTests
 ```
 
@@ -26,9 +26,10 @@ NSubstitute** - assertions are explicit and ports are faked by hand.
 - **UnitTests** reference `*.Application` + `*.Domain` (and, for BiobankApi, `*.Infrastructure` so the internal,
   pure `XmlPatientReader` can be driven from an inline `XElement`): still pure, no I/O.
   **The one exception is `ExtractionEngine.UnitTests`**, the engine's only test project: its entry point,
-  `Extractor.Extract`, takes a data directory, so `ExtractorTests` and `GapListTests` (and
-  `ExtractionFileOnDiskTests`, for the file port) write their XML and extraction files to a throwaway `DataDirectory` - the seam #131 names for
-  the engine. Everything else in it stays pure.
+  `Extractor.Extract`, takes a data directory, so `ExtractorTests`, `ChildTableTests`,
+  `ExtractionFileCheckTests` and `GapListTests` (and `ExtractionFileOnDiskTests`, for the file port) write
+  their XML and extraction files to a throwaway `DataDirectory` - the seam #131 names for the engine.
+  Everything else in it stays pure.
 - **IntegrationTests** reference `*.Infrastructure` (+ `*.Web` for the API): they touch a real EF Core engine
   (in-memory SQLite), read real export files from disk (`XmlExportParserTests` over `TestData/Exports`), or
   spin up the web host.
