@@ -160,6 +160,20 @@ public sealed class ExtractionFileCheckTests
         AssertInvalid(result, $"tables.person.columns.age.null_value {DoesNotFit}: the format has no such property here");
     }
 
+    [Theory]
+    [InlineData("xmlns", "http://example.org/people")]
+    [InlineData("xml", "http://example.org/people")]
+    public void ANamespaceXmlReservesStopsTheExtraction(string prefix, string uri)
+    {
+        var result = Extract(ExtractionFileText(Person(PersonId)).Replace(
+            $"\"p\": \"{Namespace}\"",
+            $"\"p\": \"{Namespace}\", \"{prefix}\": \"{uri}\"",
+            StringComparison.Ordinal));
+
+        var error = AssertStopped(result, "ExtractionFile.Invalid");
+        Assert.StartsWith($"inputs.people.namespaces.{prefix} cannot be declared: ", error.Description, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AFileOfTheWrongShapeStopsTheExtractionWithEveryProblem()
     {

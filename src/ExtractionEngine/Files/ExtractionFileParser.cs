@@ -108,7 +108,15 @@ internal sealed class ExtractionFileParser
         var namespaces = new XmlNamespaceManager(new NameTable());
         foreach (var (prefix, uri) in input.Namespaces ?? [])
         {
-            namespaces.AddNamespace(prefix, uri);
+            try
+            {
+                namespaces.AddNamespace(prefix, uri);
+            }
+            catch (ArgumentException exception)
+            {
+                // XML reserves the prefixes xml and xmlns, and their namespaces.
+                Invalid($"{path}.namespaces.{prefix}", $"cannot be declared: {exception.Message}");
+            }
         }
 
         if (input.Reader != XmlReader)
