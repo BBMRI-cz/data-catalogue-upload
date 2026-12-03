@@ -250,6 +250,25 @@ public sealed class ExtractionPatientSourceTests
     }
 
     [Fact]
+    public void AnInvalidExtractionFileFailsBeforeAnythingIsRead()
+    {
+        // Written for another target schema version, and naming patient_id wrongly. The export directory
+        // does not exist either: only the extraction file's problems come back, so nothing was looked at.
+        using var directory = new ExportDirectory().With("mmci.json", ExportDirectory.InvalidMmciExtractionFile());
+
+        var result = Source(Path.Join(directory.Path, "mmci.json"), Path.Join(directory.Path, "does-not-exist")).ParsePatients();
+
+        Assert.True(result.IsError);
+        Assert.Equal(
+            [
+                "ExtractionFile.SchemaVersion: schema names 'biobank-api@2', but this API reads biobank-api@1",
+                "ExtractionFile.UnknownColumn: tables.patient.columns.patient names a column table 'patient' does not have",
+                "ExtractionFile.RequiredColumnNotMapped: tables.patient.columns.patient_id is required by the target schema, so it needs a mapped line; it has none",
+            ],
+            result.Errors.Select(error => $"{error.Code}: {error.Description}"));
+    }
+
+    [Fact]
     public void AMissingExportDirectoryFailsTheIngest()
     {
         var result = Source(MmciExtractionFile, Path.Join(ExportsPath, "does-not-exist")).ParsePatients();

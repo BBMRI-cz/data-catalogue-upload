@@ -111,4 +111,27 @@ public sealed class ExportSourceSelectionTests
         Assert.Equal($"extraction file not found: {missing}", run.GetProperty("failure").GetString());
         Assert.Equal(0, run.GetProperty("ingested").GetInt32());
     }
+
+    [Fact]
+    public async Task AnInvalidExtractionFileFailsTheIngestWithEveryCheckItFailedInTheRunLog()
+    {
+        using var directory = new ExportDirectory().With("mmci.json", ExportDirectory.InvalidMmciExtractionFile());
+        using var factory = new BiobankWebApplicationFactory(new Dictionary<string, string>
+        {
+            ["BIOBANK_SOURCE"] = "extraction",
+            ["BIOBANK_EXTRACTION_FILE"] = Path.Join(directory.Path, "mmci.json"),
+            ["BIOBANK_DATA_PATH"] = ExportsPath,
+        });
+        using var client = factory.CreateClientWithSchema();
+
+        using var status = await AdminIngest.IngestAndWaitAsync(client);
+
+        var run = status.RootElement.GetProperty("last_run");
+        Assert.Equal(
+            "schema names 'biobank-api@2', but this API reads biobank-api@1; "
+                + "tables.patient.columns.patient names a column table 'patient' does not have; "
+                + "tables.patient.columns.patient_id is required by the target schema, so it needs a mapped line; it has none",
+            run.GetProperty("failure").GetString());
+        Assert.Equal(0, run.GetProperty("ingested").GetInt32());
+    }
 }
