@@ -4,15 +4,19 @@ using System.Xml;
 using System.Xml.Linq;
 using System.Xml.XPath;
 using ErrorOr;
+using ExtractionEngine.Decoding;
 using ExtractionEngine.Schema;
 
 namespace ExtractionEngine.Files;
 
 /// <summary>
-/// Reads an extraction file into the <see cref="ExtractionPlan"/> the engine runs, tied to the target
-/// schema's tables and columns. It checks what the engine needs in order to read at all - the file's
-/// shape, a reader it has, tables and columns the target schema has, XPaths and patterns that compile -
-/// and reports every problem at once, each with the path to where it sits. Nothing here touches the disk.
+/// Loads an extraction file into the <see cref="ExtractionPlan"/> the engine runs, checking it in two
+/// stages. First its shape, against the extraction file's own JSON Schema (<see cref="ExtractionFileSchema"/>);
+/// a file of the wrong shape stops there. Then what it says, against the API's target schema - its
+/// version, tables and columns that exist, required columns mapped, parent keys left to the engine,
+/// null values that fit their column - and against what the engine can run: a reader and an order it
+/// has, a usable glob, XPaths and patterns that compile. Each stage reports every problem at once, each
+/// with the path to where it sits. Nothing here touches the disk.
 /// </summary>
 internal sealed class ExtractionFileParser
 {
@@ -22,10 +26,13 @@ internal sealed class ExtractionFileParser
     /// <summary>The only file order: by file name, compared ordinally.</summary>
     private const string FileNameOrder = "file-name";
 
+    private const string Mapped = "mapped";
+
+    private static readonly JsonDocumentOptions DocumentOptions = new() { AllowDuplicateProperties = false };
+
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        AllowDuplicateProperties = false,
     };
 
     // How long a `match` may run on one value; a pattern that backtracks past it fails that value.
@@ -38,102 +45,86 @@ internal sealed class ExtractionFileParser
 
     public static ErrorOr<ExtractionPlan> Parse(string json, TargetSchema schema)
     {
-        FileDocument? document;
+        JsonDocument document;
         try
         {
-            document = JsonSerializer.Deserialize<FileDocument>(json, SerializerOptions);
+            document = JsonDocument.Parse(json, DocumentOptions);
         }
         catch (JsonException exception)
         {
-            return Error.Validation(ExtractionErrorCodes.InvalidJson, $"the extraction file is not valid: {exception.Message}");
+            return Error.Validation(ExtractionErrorCodes.InvalidJson, $"the extraction file is not valid JSON: {exception.Message}");
         }
 
-        if (document is null)
+        using (document)
         {
-            return Error.Validation(ExtractionErrorCodes.Invalid, "the extraction file is not a JSON object");
-        }
+            var jsonSchemaErrors = ExtractionFileSchema.Check(document.RootElement);
+            if (jsonSchemaErrors.Count > 0)
+            {
+                return jsonSchemaErrors;
+            }
 
-        var parser = new ExtractionFileParser(schema);
-        var plan = parser.ReadFile(document);
-        return parser._errors.Count > 0 || plan is null ? parser._errors : plan;
+            var file = document.RootElement.Deserialize<FileDocument>(SerializerOptions)
+                ?? throw new InvalidOperationException("The JSON Schema let through an extraction file that is not an object.");
+            var parser = new ExtractionFileParser(schema);
+            var plan = parser.ReadFile(file);
+            return parser._errors.Count > 0 ? parser._errors : plan;
+        }
     }
 
-    private ExtractionPlan? ReadFile(FileDocument document)
+    private ExtractionPlan ReadFile(FileDocument file)
     {
-        const string path = "the extraction file";
-        var source = Required(document.Source, "source", path);
-
-        // The form only: holding the file to the API's own version is one of the load checks still to come.
-        var schema = Required(document.Schema, "schema", path);
-        if (schema is not null && !Regex.IsMatch(schema, @"^[^@\s]+@[1-9][0-9]*$"))
+        // A target schema change can invalidate an approved file, so a file written for another version is refused.
+        var expected = $"{_schema.Name}@{_schema.Version}";
+        if (file.Schema != expected)
         {
-            Invalid(path, $"names schema '{schema}'; write it as name@version, such as {_schema.Name}@{_schema.Version}");
+            _errors.Add(Error.Validation(ExtractionErrorCodes.SchemaVersion, $"schema names '{file.Schema}', but this API reads {expected}"));
         }
 
-        var inputs = ReadInputs(document.Inputs, path);
-        var tables = ReadTables(document.Tables, inputs, path);
-        return source is null ? null : new ExtractionPlan(source, [.. inputs.Values], tables);
-    }
-
-    private Dictionary<string, InputPlan> ReadInputs(Dictionary<string, InputDocument?>? inputs, string path)
-    {
-        var plans = new Dictionary<string, InputPlan>(StringComparer.Ordinal);
-        if (inputs is not { Count: > 0 })
-        {
-            Invalid(path, "needs 'inputs', naming at least one input");
-            return plans;
-        }
-
-        foreach (var (name, input) in inputs)
+        var inputs = new Dictionary<string, InputPlan>(StringComparer.Ordinal);
+        foreach (var (name, input) in file.Inputs)
         {
             var plan = ReadInput(name, input, $"inputs.{name}");
             if (plan is not null)
             {
-                plans.Add(name, plan);
+                inputs.Add(name, plan);
             }
         }
 
-        return plans;
+        return new ExtractionPlan(file.Source, [.. inputs.Values], ReadTables(file.Tables, inputs));
     }
 
-    private InputPlan? ReadInput(string name, InputDocument? input, string path)
+    private InputPlan? ReadInput(string name, InputDocument input, string path)
     {
-        if (input is null)
+        if (input.Reader != XmlReader)
         {
-            Invalid(path, "is not a JSON object");
-            return null;
+            Fail(ExtractionErrorCodes.Unsupported, path, $"names reader '{input.Reader}'; the only reader is '{XmlReader}'");
         }
 
-        var reader = Required(input.Reader, "reader", path);
-        if (reader is not null and not XmlReader)
+        if (input.Order is not null && input.Order != FileNameOrder)
         {
-            Fail(ExtractionErrorCodes.Unsupported, path, $"names reader '{reader}'; the only reader is '{XmlReader}'");
-        }
-
-        var order = input.Order;
-        if (order is not null && order != FileNameOrder)
-        {
-            Fail(ExtractionErrorCodes.Unsupported, path, $"names order '{order}'; the only order is '{FileNameOrder}'");
+            Fail(ExtractionErrorCodes.Unsupported, path, $"names order '{input.Order}'; the only order is '{FileNameOrder}'");
         }
 
         var namespaces = new XmlNamespaceManager(new NameTable());
         foreach (var (prefix, uri) in input.Namespaces ?? [])
         {
-            if (prefix.Length == 0 || string.IsNullOrEmpty(uri))
+            try
             {
-                Invalid($"{path}.namespaces", "needs a non-empty prefix and namespace for each entry");
-                continue;
+                namespaces.AddNamespace(prefix, uri);
             }
-
-            namespaces.AddNamespace(prefix, uri);
+            catch (ArgumentException exception)
+            {
+                // XML reserves the prefixes xml and xmlns, and their namespaces.
+                Invalid($"{path}.namespaces.{prefix}", $"cannot be declared: {exception.Message}");
+            }
         }
 
-        var glob = Required(input.Files, "files", path);
-        if (glob is null || reader is not XmlReader)
+        if (input.Reader != XmlReader)
         {
             return null;
         }
 
+        var glob = input.Files;
         var segments = glob.Split('/');
         var directory = segments[..^1];
         var problem =
@@ -150,28 +141,13 @@ internal sealed class ExtractionFileParser
         return new InputPlan(name, glob, string.Join('/', directory), segments[^1], namespaces);
     }
 
-    private List<TablePlan> ReadTables(
-        Dictionary<string, TableDocument?>? tables,
-        IReadOnlyDictionary<string, InputPlan> inputs,
-        string path)
+    private List<TablePlan> ReadTables(Dictionary<string, TableDocument> tables, IReadOnlyDictionary<string, InputPlan> inputs)
     {
-        if (tables is not { Count: > 0 })
-        {
-            Invalid(path, "needs 'tables', mapping at least one table");
-            return [];
-        }
-
         // Every table the file maps that the target schema has, with the table it is read under.
         var mapped = new List<MappedTable>();
         foreach (var (name, table) in tables)
         {
             var tablePath = $"tables.{name}";
-            if (table is null)
-            {
-                Invalid(tablePath, "is not a JSON object");
-                continue;
-            }
-
             var schemaTable = _schema.Tables.FirstOrDefault(candidate => candidate.Name == name);
             if (schemaTable is null)
             {
@@ -231,54 +207,43 @@ internal sealed class ExtractionFileParser
     {
         reached.Add(table.Table.Name);
         var path = table.Path;
-        InputPlan? input = parentInput;
-        string? recordPath = null;
+        var input = parentInput;
         var record = table.Document.Record;
-        if (record is null)
+        if (table.Parent is not null)
         {
-            Invalid(path, table.Parent is null ? "needs a 'record' naming its input and path" : "needs a 'record' naming its path");
-        }
-        else
-        {
-            if (table.Parent is not null)
+            if (record.Input is not null)
             {
-                if (record.Input is not null)
-                {
-                    Invalid($"{path}.record", $"names input '{record.Input}'; a child table is read from its parent's records, so its record names only a path");
-                }
-            }
-            else
-            {
-                var inputName = Required(record.Input, "input", $"{path}.record");
-                if (inputName is not null && !inputs.TryGetValue(inputName, out input))
-                {
-                    Invalid($"{path}.record", $"names input '{inputName}', which the extraction file does not declare (or declares wrongly)");
-                }
-            }
-
-            recordPath = Required(record.Path, "path", $"{path}.record");
-            if (recordPath is not null && input is not null)
-            {
-                CheckSelector(recordPath, input, $"{path}.record.path");
+                Invalid($"{path}.record", $"names input '{record.Input}'; a child table is read from its parent's records, so its record names only a path");
             }
         }
+        else if (record.Input is null)
+        {
+            Invalid($"{path}.record", "needs an 'input': a top-level table is read from one of the file's inputs");
+        }
+        else if (!inputs.TryGetValue(record.Input, out input))
+        {
+            Invalid($"{path}.record", $"names input '{record.Input}', which the extraction file does not declare (or declares wrongly)");
+        }
 
-        // The engine fills a parent key from the parent record, so a line for one is not read.
+        if (input is not null)
+        {
+            CheckSelector(record.Path, input, $"{path}.record.path");
+        }
+
+        // A child table's parent keys - the columns of its foreign keys to its parent - are the engine's to
+        // fill from the parent record, never a line's.
         var parentKeys = table.ParentKeys.SelectMany(key => key.Fields).ToHashSet(StringComparer.Ordinal);
         var columns = new List<ColumnPlan>();
-        foreach (var (column, line) in table.Document.Columns ?? [])
+        foreach (var (column, line) in table.Document.Columns)
         {
-            if (parentKeys.Contains(column))
-            {
-                continue;
-            }
-
-            var plan = ReadLine(table.Table, column, line, input, $"{path}.columns.{column}");
+            var plan = ReadLine(table, parentKeys, column, line, input, $"{path}.columns.{column}");
             if (plan is not null)
             {
                 columns.Add(plan);
             }
         }
+
+        CheckRequiredColumns(table.Table, parentKeys, table.Document.Columns, path);
 
         var children = new List<TablePlan>();
         foreach (var child in mapped.Where(child => child.Parent == table.Table.Name))
@@ -290,58 +255,110 @@ internal sealed class ExtractionFileParser
             }
         }
 
-        return input is null || recordPath is null
+        return input is null
             ? null
-            : new TablePlan(table.Table, input, recordPath, columns, table.ParentKeys, children);
+            : new TablePlan(table.Table, input, record.Path, columns, table.ParentKeys, children);
     }
 
-    private ColumnPlan? ReadLine(SchemaTable table, string column, LineDocument? line, InputPlan? input, string path)
+    // A column the target schema requires cannot be left empty, so the file must say where its value is:
+    // neither leaving it undecided nor declaring that the source has none will do. A parent key is
+    // required too, but the engine fills it.
+    private void CheckRequiredColumns(
+        SchemaTable table,
+        IReadOnlySet<string> parentKeys,
+        Dictionary<string, LineDocument> lines,
+        string path)
     {
-        if (line is null)
+        foreach (var field in table.Fields.Where(field => field.Required && !parentKeys.Contains(field.Name)))
         {
-            Invalid(path, "is not a JSON object");
-            return null;
+            var decision = lines.GetValueOrDefault(field.Name)?.Decision;
+            if (decision != Mapped)
+            {
+                var has = decision is null ? "it has none" : $"it has decision '{decision}'";
+                Fail(
+                    ExtractionErrorCodes.RequiredColumnNotMapped,
+                    $"{path}.columns.{field.Name}",
+                    $"is required by the target schema, so it needs a mapped line; {has}");
+            }
         }
+    }
 
-        var field = table.Fields.FirstOrDefault(candidate => candidate.Name == column);
+    private ColumnPlan? ReadLine(
+        MappedTable table,
+        IReadOnlySet<string> parentKeys,
+        string column,
+        LineDocument line,
+        InputPlan? input,
+        string path)
+    {
+        var field = table.Table.Fields.FirstOrDefault(candidate => candidate.Name == column);
         if (field is null)
         {
-            Fail(ExtractionErrorCodes.UnknownColumn, path, $"names a column table '{table.Name}' does not have");
+            Fail(ExtractionErrorCodes.UnknownColumn, path, $"names a column table '{table.Table.Name}' does not have");
             return null;
         }
 
-        switch (line.Decision)
+        // Which record a child belongs to is never left to a selector - nor to a no_source line.
+        if (parentKeys.Contains(column))
         {
-            case "no_source":
-                return null;
-            case "mapped":
-                break;
-            default:
-                Invalid(path, $"has decision '{line.Decision}'; a line is either 'mapped' or 'no_source'");
-                return null;
+            Fail(ExtractionErrorCodes.EngineFilledColumn, path, $"is filled by the engine from the {table.Parent} record it is read under; leave it out");
+            return null;
         }
 
-        var select = Required(line.Select, "select", path);
-        if (select is not null && input is not null)
+        if (line.Decision != Mapped)
+        {
+            return null;
+        }
+
+        // The JSON Schema holds a mapped line to a select.
+        var select = line.Select ?? throw new InvalidOperationException("The JSON Schema let through a mapped line without a select.");
+        if (input is not null)
         {
             CheckSelector(select, input, $"{path}.select");
         }
 
         Regex? match = null;
-        var pattern = line.Match;
-        if (pattern is not null)
+        if (line.Match is not null)
         {
             try
             {
-                match = new Regex(pattern, RegexOptions.CultureInvariant, MatchTimeout);
+                match = new Regex(line.Match, RegexOptions.CultureInvariant, MatchTimeout);
             }
             catch (ArgumentException exception)
             {
                 Fail(ExtractionErrorCodes.InvalidMatch, $"{path}.match", $"is not a regular expression: {exception.Message}");
+                return null;
             }
         }
 
-        return select is null ? null : new ColumnPlan(field, select, line.NullValues ?? [], match);
+        var plan = new ColumnPlan(field, select, line.NullValues ?? [], match);
+        CheckNullValues(plan, path);
+        return plan;
+    }
+
+    // A null value is a placeholder for "no value", so it must not be something the line would otherwise
+    // read as a value - that would empty a real value, which no extraction file may do. Only a type that
+    // tells a value from a placeholder can be held to it: any text is a value of a plain string or a list
+    // item, so their null values are the reviewer's call.
+    private void CheckNullValues(ColumnPlan column, string path)
+    {
+        if (column.Field.Type is FieldType.List || column.Field is { Type: FieldType.String, Categories.Count: 0 })
+        {
+            return;
+        }
+
+        var withoutNullValues = column with { NullValues = [] };
+        foreach (var nullValue in column.NullValues)
+        {
+            var read = ValueDecoder.Decode(withoutNullValues, [nullValue]);
+            if (!read.IsError && read.Value is not null)
+            {
+                Fail(
+                    ExtractionErrorCodes.HintDoesNotFit,
+                    $"{path}.null_values",
+                    $"holds '{nullValue}', which the line would otherwise read as a value of the column; a null value must be a placeholder the column cannot hold");
+            }
+        }
     }
 
     // An XPath is checked by evaluating it against an empty element: that compiles it and resolves its
@@ -358,36 +375,26 @@ internal sealed class ExtractionFileParser
         }
     }
 
-    private string? Required(string? value, string property, string path)
-    {
-        if (!string.IsNullOrEmpty(value))
-        {
-            return value;
-        }
-
-        Invalid(path, $"needs a non-empty '{property}'");
-        return null;
-    }
-
     private void Invalid(string path, string reason) => Fail(ExtractionErrorCodes.Invalid, path, reason);
 
     private void Fail(string code, string path, string reason) =>
         _errors.Add(Error.Validation(code, $"{path} {reason}"));
 
-    // The file as JSON: `about` and anything else not named here is ignored.
+    // The file as JSON, once its JSON Schema has held it to its shape: what the schema requires is never
+    // null. `about` and `repeats` are not read (yet).
     private sealed record FileDocument(
-        string? Source,
-        string? Schema,
-        Dictionary<string, InputDocument?>? Inputs,
-        Dictionary<string, TableDocument?>? Tables);
+        string Source,
+        string Schema,
+        Dictionary<string, InputDocument> Inputs,
+        Dictionary<string, TableDocument> Tables);
 
-    private sealed record InputDocument(string? Reader, string? Files, string? Order, Dictionary<string, string>? Namespaces);
+    private sealed record InputDocument(string Reader, string Files, string? Order, Dictionary<string, string>? Namespaces);
 
-    private sealed record TableDocument(RecordDocument? Record, Dictionary<string, LineDocument?>? Columns);
+    private sealed record TableDocument(RecordDocument Record, Dictionary<string, LineDocument> Columns);
 
-    private sealed record RecordDocument(string? Input, string? Path);
+    private sealed record RecordDocument(string? Input, string Path);
 
-    private sealed record LineDocument(string? Decision, string? Select, List<string>? NullValues, string? Match);
+    private sealed record LineDocument(string Decision, string? Select, List<string>? NullValues, string? Match);
 
     /// <summary>A table the file maps, before it is read.</summary>
     /// <param name="Parent">The table it is read under, named by its foreign keys; null for a top-level table.</param>

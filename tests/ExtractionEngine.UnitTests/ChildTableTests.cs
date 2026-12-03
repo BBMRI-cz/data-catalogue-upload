@@ -156,14 +156,15 @@ public sealed class ChildTableTests
     }
 
     [Fact]
-    public void AParentKeyIsFilledFromTheParentRecordWhateverALineForItSays()
+    public void AParentKeyIsFilledFromTheParentRecord()
     {
-        using var data = new DataDirectory().With("a.xml", People("""<person id="P1"><pets><pet id="D1" owner="someone else"/></pets></person>"""));
+        using var data = new DataDirectory().With("a.xml", People("""<person id="P1"><pets><pet id="D1"/></pets></person>"""));
 
+        // The file has no line for the pet's person_id - the load checks refuse one (ExtractionFileCheckTests).
         var result = Extract(
             data,
             TopLevel("person", "/p:people/p:person", ("person_id", Mapped("@id"))),
-            Child("pet", "p:pets/p:pet", ("person_id", """{ "decision": "mapped", "select": "@owner", "match": "^P[0-9]+$" }""")));
+            Child("pet", "p:pets/p:pet", ("pet_id", Mapped("@id"))));
 
         Assert.Empty(result.Errors);
         Assert.Equal("P1", Assert.Single(Assert.Single(result.Records).Children).GetString("person_id"));
@@ -195,7 +196,7 @@ public sealed class ChildTableTests
 
         var result = Extract(
             data,
-            TopLevel("person", "/p:people/p:person", ("age", Mapped("@age"))),
+            TopLevel("person", "/p:people/p:person", ("person_id", Mapped("@id")), ("age", Mapped("@age"))),
             Child("pet", "p:pets/p:pet", ("age", Mapped("@age"))));
 
         Assert.Empty(result.Records);

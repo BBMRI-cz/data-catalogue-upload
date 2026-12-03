@@ -16,7 +16,7 @@ src/
 ├── BiobankApi/       BiobankApi.{Domain,Application,Infrastructure,Web}
 ├── SequencingApi/    SequencingApi.{Domain,Application,Infrastructure,Web}
 ├── Uploader/         Uploader.{Domain,Application,Infrastructure,Host}
-└── ExtractionEngine/ shared extraction engine; no domain, ErrorOr only, referenced only from an API's Infrastructure
+└── ExtractionEngine/ shared extraction engine; no domain, ErrorOr + JsonSchema.Net only, referenced only from an API's Infrastructure
 tools/
 └── TrainingSeeder/ synthetic training dataset; references both APIs' Infrastructure, referenced by nothing
 ```
@@ -33,8 +33,8 @@ generator under `tools/TrainingSeeder/Generation/` updating, not the domain loos
   ValueObject, strongly-typed ids). Small deliberate duplication; do **not** introduce a shared project.
   **The one exception is `src/ExtractionEngine`** (#131, [`docs/extraction.md`](../../../docs/extraction.md)):
   a library *without a domain* - tables, columns, types, keys; never patients or samples - whose only
-  dependency is ErrorOr (`EngineDependencyTests` guards it) and which only an API's **Infrastructure** may
-  reference. Each API turns its records into aggregates through its own factories. Keep everything but its
+  dependencies are ErrorOr and JsonSchema.Net (with the JsonPointer.Net it brings), for the extraction
+  file's JSON Schema (`EngineDependencyTests` guards it), and which only an API's **Infrastructure** may reference. Each API turns its records into aggregates through its own factories. Keep everything but its
   entry point and result types `internal`; don't give it a domain or reference it from another layer.
 
 ## Layers and dependency direction

@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Extraction file",
+  "description": "How one source is read into an API's target schema: the data files to read, and for each column of each table it fills, where the value comes from and how the source spells it. It never holds data. docs/extraction.md describes every property; the engine checks the file against this schema before anything else.",
+  "type": "object",
+  "required": ["source", "schema", "inputs", "tables"],
+  "additionalProperties": false,
+  "properties": {
+    "source": {
+      "description": "The source the file reads, named in the run log: lowercase letters and digits, in words joined by single hyphens, such as mmci.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "schema": {
+      "description": "The target schema the file was written for, as name@version, such as biobank-api@1.",
+      "type": "string",
+      "pattern": "^[^@\\s]+@[1-9][0-9]*$"
+    },
+    "inputs": {
+      "description": "Each input by name: a set of data files one reader reads.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "$ref": "#/$defs/input" }
+    },
+    "tables": {
+      "description": "Each target schema table the file fills, by table name.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/table" }
+    }
+  },
+  "$defs": {
+    "input": {
+      "type": "object",
+      "required": ["reader", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "reader": {
+          "description": "The reader that reads the input's data files, such as xml.",
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "description": "A glob relative to the API's data directory, such as exports/*.xml.",
+          "type": "string",
+          "minLength": 1
+        },
+        "order": {
+          "description": "The order the data files are read in, such as file-name.",
+          "type": "string",
+          "minLength": 1
+        },
+        "namespaces": {
+          "description": "The prefixes the input's selectors use, each mapped to its namespace URI.",
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "table": {
+      "type": "object",
+      "required": ["record", "columns"],
+      "additionalProperties": false,
+      "properties": {
+        "record": {
+          "description": "Where the table's records are: a top-level table names its input and a path in its data files; a child table, a path relative to its parent record.",
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "input": { "type": "string", "minLength": 1 },
+            "path": { "type": "string", "minLength": 1 }
+          }
+        },
+        "repeats": {
+          "description": "How a top-level record recurring across data files is read: once (the default) or accumulate.",
+          "enum": ["once", "accumulate"]
+        },
+        "columns": {
+          "description": "A line per column, by column name. A column without a line is undecided.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/line" }
+        }
+      }
+    },
+    "line": {
+      "description": "One column's decision: mapped, with a selector and the hints that narrow what it selects, or no_source, with neither.",
+      "type": "object",
+      "required": ["decision"],
+      "additionalProperties": false,
+      "properties": {
+        "decision": { "enum": ["mapped", "no_source"] },
+        "select": {
+          "description": "Where the value is, in the input's reader language, relative to the record.",
+          "type": "string",
+          "minLength": 1
+        },
+        "null_values": {
+          "description": "Placeholders that mean no value, compared after trimming, so each is trimmed and non-empty.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^\\S([\\s\\S]*\\S)?$" }
+        },
+        "match": {
+          "description": "A regular expression that narrows the value to its first capture group, or to the whole match.",
+          "type": "string",
+          "minLength": 1
+        },
+        "about": {
+          "description": "One sentence telling a reviewer where the value comes from. The engine ignores it.",
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["decision"], "properties": { "decision": { "const": "mapped" } } },
+          "then": { "required": ["select"] }
+        },
+        {
+          "if": { "required": ["decision"], "properties": { "decision": { "const": "no_source" } } },
+          "then": { "properties": { "select": false, "null_values": false, "match": false } }
+        }
+      ]
+    }
+  }
+}

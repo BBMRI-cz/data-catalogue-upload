@@ -39,7 +39,9 @@ internal sealed class IngestExportsCommandHandler
         var parsed = _source.ParsePatients();
         if (parsed.IsError)
         {
-            await _runs.FailAsync(runId, parsed.Errors[0].Description, cancellationToken);
+            // Every reason, not just the first: a source that cannot be read may say why in several ways at once.
+            var failure = string.Join("; ", parsed.Errors.Select(error => error.Description));
+            await _runs.FailAsync(runId, failure, cancellationToken);
             return parsed.Errors;
         }
 
