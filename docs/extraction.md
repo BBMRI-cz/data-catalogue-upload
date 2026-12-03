@@ -524,6 +524,11 @@ list** - what that file left undone. The gap list is Tool 1's to-do list, as the
   `records`, and the failure is one of the run's errors.
 - **A table that read no records lists nothing** in `found_nothing`: an empty table says nothing about
   its columns.
+- **A child table counts every record read under any of its parents** - a sample under every patient -
+  including those under a parent that failed. One patient's sample with a value is enough to keep the
+  column off the list.
+- **Both lists follow the target schema's order**, table by table and column by column, whatever order
+  the extraction file maps them in.
 - **`no_source` is not a gap.** It is the decision that the source has no such value, so its column is in
   neither list.
 - **The gap list never holds a value or an identifier** - column names and counts only - so it can be

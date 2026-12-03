@@ -253,7 +253,7 @@ public sealed class ExtractionPatientSourceTests
         // MMCI's extraction file has a line for every column of every table, bar the keys the engine fills.
         Assert.Empty(report.Gaps.Undecided);
 
-        // This export's patient lists no accession numbers.
+        // This export's patient lists no accession numbers; its one specimen fills every mapped column.
         Assert.Equal([new ExtractionEmptyColumn("patient.accession_numbers", Records: 1, Empty: 1)], report.Gaps.FoundNothing);
     }
 

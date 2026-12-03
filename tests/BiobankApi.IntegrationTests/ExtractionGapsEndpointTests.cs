@@ -47,7 +47,7 @@ public sealed class ExtractionGapsEndpointTests
         // MMCI's extraction file has a line for every column.
         Assert.Empty(gaps.GetProperty("undecided").EnumerateArray());
 
-        // The export's patient lists no accession numbers.
+        // The export's patient lists no accession numbers; its one specimen fills every mapped column.
         var nothing = Assert.Single(gaps.GetProperty("found_nothing").EnumerateArray());
         Assert.Equal("patient.accession_numbers", nothing.GetProperty("column").GetString());
         Assert.Equal(1, nothing.GetProperty("records").GetInt32());

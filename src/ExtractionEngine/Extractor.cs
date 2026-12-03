@@ -76,13 +76,21 @@ public static class Extractor
             }
         }
 
-        var foundNothing = plan.Value.Tables.SelectMany(table => FoundNothing(table, tallies));
+        // Every table read, top-level or child, in the target schema's order.
+        var tablesRead = WithChildren(plan.Value.Tables).ToDictionary(table => table.Table.Name, StringComparer.Ordinal);
+        var foundNothing = schema.Tables
+            .Where(table => tablesRead.ContainsKey(table.Name))
+            .SelectMany(table => FoundNothing(tablesRead[table.Name], tallies));
         return new ExtractionResult(plan.Value.Source, file.Sha256, records, errors, new GapList(plan.Value.Undecided, [.. foundNothing]));
     }
 
+    private static IEnumerable<TablePlan> WithChildren(IEnumerable<TablePlan> tables) =>
+        tables.SelectMany(table => WithChildren(table.Children).Prepend(table));
+
     /// <summary>
     /// The table's mapped lines, in the target schema's order, that no record it read found a value for:
-    /// every one of those records left them empty. None when it read no records.
+    /// every one of those records left them empty. A child table's records are all those read under any of
+    /// its parents. None when it read no records.
     /// </summary>
     private static IEnumerable<EmptyColumn> FoundNothing(TablePlan table, Dictionary<string, ColumnTally> tallies) =>
         !tallies.TryGetValue(table.Table.Name, out var tally)

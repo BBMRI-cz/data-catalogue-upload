@@ -109,6 +109,61 @@ public sealed class GapListTests
     }
 
     [Fact]
+    public void AChildTablesLineIsListedWhenNoRecordUnderAnyParentFoundAValue()
+    {
+        using var data = new DataDirectory().With(
+            "a.xml",
+            People("""<person id="P1"><visit id="V1"/><visit id="V2" place=" "/></person><person id="P2"><visit id="V3"/></person>"""));
+
+        var gaps = Extract(data, string.Join(
+            ", ",
+            Person(("person_id", """{ "decision": "mapped", "select": "@id" }""")),
+            Child(
+                "visit",
+                "p:visit",
+                ("visit_id", """{ "decision": "mapped", "select": "@id" }"""),
+                ("place", """{ "decision": "mapped", "select": "@place" }"""))));
+
+        Assert.Equal([new EmptyColumn("visit.place", Records: 3, Empty: 3)], gaps.FoundNothing);
+    }
+
+    [Fact]
+    public void AChildTableThatReadNoRecordsUnderAnyParentListsNothing()
+    {
+        using var data = new DataDirectory().With("a.xml", People("""<person id="P1"/><person id="P2"/>"""));
+
+        var gaps = Extract(data, string.Join(
+            ", ",
+            Person(("person_id", """{ "decision": "mapped", "select": "@id" }""")),
+            Child("visit", "p:visit", ("place", """{ "decision": "mapped", "select": "@place" }"""))));
+
+        Assert.Empty(gaps.FoundNothing);
+    }
+
+    [Fact]
+    public void FoundNothingFollowsTheTargetSchemasOrderNotTheExtractionFiles()
+    {
+        // The file maps pet before person; the target schema has person, then visit, then pet.
+        using var data = new DataDirectory().With(
+            "a.xml",
+            People("""<person id="P1"><visit id="V1"/></person><pet id="Q1"/>"""));
+
+        var gaps = Extract(data, string.Join(
+            ", ",
+            Table(
+                "pet",
+                "/p:people/p:pet",
+                ("pet_id", """{ "decision": "mapped", "select": "@id" }"""),
+                ("name", """{ "decision": "mapped", "select": "@name" }""")),
+            Person(
+                ("person_id", """{ "decision": "mapped", "select": "@id" }"""),
+                ("nickname", """{ "decision": "mapped", "select": "@nickname" }""")),
+            Child("visit", "p:visit", ("place", """{ "decision": "mapped", "select": "@place" }"""))));
+
+        Assert.Equal(["person.nickname", "visit.place", "pet.name"], gaps.FoundNothing.Select(gap => gap.Column));
+    }
+
+    [Fact]
     public void AValueThatFailsToDecodeWasFoundAndItsFailedRecordStillCounts()
     {
         using var data = new DataDirectory().With("a.xml", People("""<person id="P1" age="old"/><person id="P2"/>"""));
@@ -177,9 +232,16 @@ public sealed class GapListTests
     private static string Person(params (string Column, string Line)[] lines) =>
         Table("person", "/p:people/p:person", lines);
 
-    private static string Table(string table, string path, params (string Column, string Line)[] lines) => $$"""
+    private static string Table(string table, string path, params (string Column, string Line)[] lines) =>
+        Lines(table, $$"""{ "input": "people", "path": "{{path}}" }""", lines);
+
+    /// <summary>A child table: its records are read relative to each record of its parent.</summary>
+    private static string Child(string table, string path, params (string Column, string Line)[] lines) =>
+        Lines(table, $$"""{ "path": "{{path}}" }""", lines);
+
+    private static string Lines(string table, string record, (string Column, string Line)[] lines) => $$"""
         "{{table}}": {
-          "record": { "input": "people", "path": "{{path}}" },
+          "record": {{record}},
           "columns": { {{string.Join(", ", lines.Select(line => $"\"{line.Column}\": {line.Line}"))}} }
         }
         """;
