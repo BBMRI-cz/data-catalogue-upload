@@ -51,8 +51,11 @@ public static class Extractor
 
         var records = new List<ExtractedRecord>();
         var errors = new List<RecordError>();
+        var foundNothing = new List<EmptyColumn>();
         foreach (var table in plan.Value.Tables)
         {
+            var tableRecords = 0;
+            var found = new HashSet<string>(StringComparer.Ordinal);
             foreach (var dataFile in dataFiles[table.Input])
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -66,23 +69,44 @@ public static class Extractor
 
                 foreach (var raw in read.Value)
                 {
-                    var record = Assemble(table, dataFile, raw, errors);
+                    tableRecords++;
+                    var record = Assemble(table, dataFile, raw, errors, found);
                     if (record is not null)
                     {
                         records.Add(record);
                     }
                 }
             }
+
+            foundNothing.AddRange(FoundNothing(table, tableRecords, found));
         }
 
-        return new ExtractionResult(plan.Value.Source, file.Sha256, records, errors);
+        return new ExtractionResult(plan.Value.Source, file.Sha256, records, errors, new GapList(plan.Value.Undecided, foundNothing));
     }
 
     /// <summary>
-    /// Decodes every mapped column of one record. A value that does not decode fails the whole record:
-    /// it is reported once, naming every column that failed, and none of its values is returned.
+    /// The table's mapped lines, in the target schema's order, that are not in <paramref name="found"/>:
+    /// every record the table read left them empty. None when it read no records.
     /// </summary>
-    private static ExtractedRecord? Assemble(TablePlan table, DataFile dataFile, RawRecord raw, List<RecordError> errors)
+    private static IEnumerable<EmptyColumn> FoundNothing(TablePlan table, int records, HashSet<string> found) =>
+        records == 0
+            ? []
+            : table.Table.Fields
+                .Where(field => !found.Contains(field.Name) && table.Columns.Any(column => column.Field.Name == field.Name))
+                .Select(field => new EmptyColumn(GapList.Column(table.Table.Name, field.Name), records, Empty: records));
+
+    /// <summary>
+    /// Decodes every mapped column of one record, adding to <paramref name="found"/> each column it found a
+    /// value for. A value that does not decode fails the whole record: it is reported once, naming every
+    /// column that failed, and none of its values is returned - but the source had a value there, so the
+    /// column counts as found.
+    /// </summary>
+    private static ExtractedRecord? Assemble(
+        TablePlan table,
+        DataFile dataFile,
+        RawRecord raw,
+        List<RecordError> errors,
+        HashSet<string> found)
     {
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var field in table.Table.Fields)
@@ -97,10 +121,15 @@ public static class Extractor
             if (decoded.IsError)
             {
                 failures.Add((column.Field.Name, decoded.FirstError.Description));
+                found.Add(column.Field.Name);
             }
             else
             {
                 values[column.Field.Name] = decoded.Value;
+                if (!IsEmpty(decoded.Value))
+                {
+                    found.Add(column.Field.Name);
+                }
             }
         }
 
@@ -116,4 +145,11 @@ public static class Extractor
                 return null;
         }
     }
+
+    private static bool IsEmpty(object? value) => value switch
+    {
+        null => true,
+        IReadOnlyList<string> list => list.Count == 0,
+        _ => false,
+    };
 }

@@ -19,11 +19,13 @@ public sealed class EngineSurfaceTests
 
         Assert.Equal(
             [
+                "ExtractionEngine.EmptyColumn",
                 "ExtractionEngine.ExtractedRecord",
                 "ExtractionEngine.ExtractionFile",
                 "ExtractionEngine.ExtractionFileOnDisk",
                 "ExtractionEngine.ExtractionResult",
                 "ExtractionEngine.Extractor",
+                "ExtractionEngine.GapList",
                 "ExtractionEngine.IExtractionFileProvider",
                 "ExtractionEngine.RecordError",
                 "ExtractionEngine.Schema.FieldType",

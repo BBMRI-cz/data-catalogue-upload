@@ -1,18 +1,20 @@
 namespace ExtractionEngine;
 
 /// <summary>
-/// What an extraction read: the top-level records that decoded, the records that did not, and which
-/// extraction file produced them.
+/// What an extraction read: the top-level records that decoded, the records that did not, which
+/// extraction file produced them, and what the file left undone.
 /// </summary>
 /// <param name="Source">The extraction file's <c>source</c>: which source the records came from.</param>
 /// <param name="FileHash">The sha256 of the extraction file that was run.</param>
 /// <param name="Records">The top-level records, in the order the data files and their elements came.</param>
 /// <param name="Errors">One error per top-level record that failed; none of its values is in <see cref="Records"/>.</param>
+/// <param name="Gaps">The columns nobody decided, and the mapped lines that found nothing.</param>
 public sealed record ExtractionResult(
     string Source,
     string FileHash,
     IReadOnlyList<ExtractedRecord> Records,
-    IReadOnlyList<RecordError> Errors);
+    IReadOnlyList<RecordError> Errors,
+    GapList Gaps);
 
 /// <summary>
 /// A top-level record that failed, and with it everything read under it: a value that did not decode,

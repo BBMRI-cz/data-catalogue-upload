@@ -34,6 +34,9 @@ internal sealed class ExtractionFileParser
     private readonly TargetSchema _schema;
     private readonly List<Error> _errors = [];
 
+    // Every column the file has a line for, mapped or no_source.
+    private readonly HashSet<(string Table, string Column)> _lines = [];
+
     private ExtractionFileParser(TargetSchema schema) => _schema = schema;
 
     public static ErrorOr<ExtractionPlan> Parse(string json, TargetSchema schema)
@@ -72,8 +75,20 @@ internal sealed class ExtractionFileParser
 
         var inputs = ReadInputs(document.Inputs, path);
         var tables = ReadTables(document.Tables, inputs, path);
-        return source is null ? null : new ExtractionPlan(source, [.. inputs.Values], tables);
+        return source is null ? null : new ExtractionPlan(source, [.. inputs.Values], tables, Undecided());
     }
+
+    // The target schema's columns with no line, in its order - minus a child table's key to its parent,
+    // which the engine fills from the parent record and is never the file's to decide.
+    private List<string> Undecided() =>
+    [
+        .. _schema.Tables.SelectMany(table => table.Fields
+            .Where(field => !IsParentKey(table, field.Name) && !_lines.Contains((table.Name, field.Name)))
+            .Select(field => GapList.Column(table.Name, field.Name))),
+    ];
+
+    private static bool IsParentKey(SchemaTable table, string column) =>
+        table.ForeignKeys.Any(key => key.ReferencedTable != table.Name && key.Fields.Contains(column));
 
     private Dictionary<string, InputPlan> ReadInputs(Dictionary<string, InputDocument?>? inputs, string path)
     {
@@ -225,6 +240,7 @@ internal sealed class ExtractionFileParser
         var columns = new List<ColumnPlan>();
         foreach (var (column, line) in table.Columns ?? [])
         {
+            _lines.Add((name, column));
             var plan = ReadLine(schemaTable, column, line, input, $"{path}.columns.{column}");
             if (plan is not null)
             {

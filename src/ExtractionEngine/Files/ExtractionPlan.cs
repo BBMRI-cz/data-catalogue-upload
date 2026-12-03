@@ -8,7 +8,13 @@ namespace ExtractionEngine.Files;
 /// <param name="Source">The source the extraction file reads.</param>
 /// <param name="Inputs">The inputs, each a set of data files one reader reads.</param>
 /// <param name="Tables">The top-level tables the file maps, each read from one input.</param>
-internal sealed record ExtractionPlan(string Source, IReadOnlyList<InputPlan> Inputs, IReadOnlyList<TablePlan> Tables);
+/// <param name="Undecided">The target schema's columns, as <c>table.column</c>, that the file has no line for
+/// and the engine does not fill: the gap list's <c>undecided</c>.</param>
+internal sealed record ExtractionPlan(
+    string Source,
+    IReadOnlyList<InputPlan> Inputs,
+    IReadOnlyList<TablePlan> Tables,
+    IReadOnlyList<string> Undecided);
 
 /// <summary>One input: the data files its <c>files</c> glob matches, read by the <c>xml</c> reader.</summary>
 /// <param name="Directory">The glob's directory, relative to the data directory; empty for the data directory itself.</param>
