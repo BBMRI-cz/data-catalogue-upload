@@ -7,10 +7,10 @@ namespace BiobankApi.Infrastructure.Extraction;
 
 /// <summary>
 /// Binds a <c>patient</c> record the extraction engine read, with the sample and specimen records read
-/// under it, into a <see cref="PatientAggregate"/> - through the same <c>Create(...)</c> factories, with
-/// the same arguments and in the same order as <c>XmlPatientReader</c>, so a patient the domain refuses
-/// fails here with the same reasons. Pure: the engine has already decoded every value against the target
-/// schema, so nothing is parsed here.
+/// under it, into a <see cref="PatientAggregate"/> through the domain's <c>Create(...)</c> factories, so a
+/// patient the domain refuses fails here with the domain's reasons. The arguments and their order are the
+/// ones the XML reader this replaced used, as the parity run over MMCI's archive (#139) confirmed. Pure:
+/// the engine has already decoded every value against the target schema, so nothing is parsed here.
 /// </summary>
 internal static class PatientRecordBinder
 {
@@ -23,9 +23,9 @@ internal static class PatientRecordBinder
     /// here, before the final <c>Create(...)</c>: a patient whose consent is false keeps no samples,
     /// specimens or accession numbers - which are not bound at all, so nothing the domain would refuse in
     /// them can keep the patient from being withdrawn. Under <see cref="RepeatStrategy.Accumulate"/> it is
-    /// one data file's copy, bound exactly as the XML reader binds a file - so a copy that withdraws consent
-    /// but still lists samples fails, for parity - and <c>PatientExportHistory</c> applies the rule to the
-    /// folded patient.
+    /// one data file's copy, bound on its own - so a copy that withdraws consent but still lists samples
+    /// fails as a record, which MMCI's archive never has (#139) - and <c>PatientExportHistory</c> applies the
+    /// rule to the folded patient.
     /// </summary>
     public static ErrorOr<PatientAggregate> Bind(ExtractedRecord patient, RepeatStrategy repeats)
     {
@@ -34,8 +34,8 @@ internal static class PatientRecordBinder
             return Create(patient, [], [], []);
         }
 
-        // Every child is bound and every refusal kept, tissue, serum and genome samples then specimens, as
-        // the XML reader keeps them: one refused sample fails the patient, naming each refusal.
+        // Every child is bound and every refusal kept, tissue, serum and genome samples then specimens: one
+        // refused sample fails the patient, naming each refusal.
         var errors = new List<Error>();
         var samples = new List<Sample>();
         foreach (var tissue in patient.Children.Where(child => child.Table == "tissue_sample").Select(BindTissue))

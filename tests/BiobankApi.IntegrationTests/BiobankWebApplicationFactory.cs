@@ -14,7 +14,8 @@ namespace BiobankApi.IntegrationTests;
 /// <summary>
 /// The real API with the Quartz scheduler off, its database on a throwaway SQLite file and the
 /// export source faked, so a test drives the real endpoints, runner, handler and repositories. Built
-/// from settings instead, it keeps the export source those settings register.
+/// from settings instead, it keeps the export source those settings register - and, given no
+/// <c>BIOBANK_EXTRACTION_FILE</c>, refuses to start as the host does.
 /// </summary>
 /// <remarks>
 /// A file, not <c>:memory:</c>: an ingest runs in the background while the test polls
@@ -30,7 +31,10 @@ internal sealed class BiobankWebApplicationFactory : WebApplicationFactory<Progr
     public BiobankWebApplicationFactory(IPatientExportSource source)
     {
         _source = source;
-        _settings = new Dictionary<string, string>();
+
+        // The host refuses to start without an extraction file, even though the fake replaces the source
+        // that would run it.
+        _settings = new Dictionary<string, string> { ["BIOBANK_EXTRACTION_FILE"] = ExportDirectory.MmciExtractionFile };
     }
 
     /// <summary>The API configured by <paramref name="settings"/>, with the export source they choose.</summary>

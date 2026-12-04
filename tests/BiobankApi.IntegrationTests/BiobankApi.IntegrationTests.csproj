@@ -12,7 +12,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Dummy XML exports consumed by XmlExportParserTests; copied next to the test assembly. -->
+    <!-- Dummy MMCI exports, read through the extraction engine by ExtractionPatientSourceTests and the
+         host tests; copied next to the test assembly. -->
     <Content Include="TestData\Exports\*.xml" CopyToOutputDirectory="PreserveNewest" />
     <!-- MMCI's extraction file, run by ExtractionPatientSourceTests over those exports. -->
     <Content Include="..\..\extraction-files\mmci.json" Link="TestData\ExtractionFiles\mmci.json" CopyToOutputDirectory="PreserveNewest" />

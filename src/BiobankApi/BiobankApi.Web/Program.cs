@@ -14,6 +14,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddExportSource(builder.Configuration);
 builder.Services.AddOpenApi();
 
 builder.Services.AddSingleton<IngestionRunner>();

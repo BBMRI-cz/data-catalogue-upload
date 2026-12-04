@@ -21,7 +21,6 @@ public sealed class ExtractionGapsEndpointTests
         using var exports = new ExportDirectory().WithRecorded("02_sts_only.xml");
         using var factory = new BiobankWebApplicationFactory(new Dictionary<string, string>
         {
-            ["BIOBANK_SOURCE"] = "extraction",
             ["BIOBANK_EXTRACTION_FILE"] = MmciExtractionFile,
             ["BIOBANK_DATA_PATH"] = exports.Path,
         });

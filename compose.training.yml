@@ -87,6 +87,10 @@ services:
       ASPNETCORE_URLS: http://+:8001
       RUN_MIGRATIONS: "false"
       DisableScheduler: "true"
+      # The host refuses to start without an extraction file, though with no export to ingest it never runs it.
+      BIOBANK_EXTRACTION_FILE: /data/extraction-files/mmci.json
+    volumes:
+      - "./extraction-files/mmci.json:/data/extraction-files/mmci.json:ro"
     depends_on:
       training-seeder:
         condition: service_completed_successfully

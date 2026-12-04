@@ -87,7 +87,8 @@ public sealed record IngestStatusResponse(bool Running, IngestRunResponse? LastR
 /// <c>failure</c> says why an ingest could not run at all. Parse and persistence failures of single
 /// records are reported in <c>errors</c> rather than failing the ingest, so the counts and the
 /// per-record reasons are the point of the payload. <c>extraction_file_hash</c> is the sha256 of the
-/// extraction file the engine ran, null for an ingest through the XML reader.
+/// extraction file the engine ran, null for an ingest that ran none (one that failed before the engine
+/// ran, or one recorded before the engine became the only reader).
 /// </summary>
 public sealed record IngestRunResponse(
     string RunId,

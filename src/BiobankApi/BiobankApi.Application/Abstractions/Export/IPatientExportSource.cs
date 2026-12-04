@@ -3,9 +3,10 @@ using ErrorOr;
 namespace BiobankApi.Application.Abstractions.Export;
 
 /// <summary>
-/// Source port that turns a biobank's raw export into domain patients. XML is one implementation
-/// (<c>XmlExportParser</c>); a biobank with no XML export contributes a different source. There is
-/// exactly one source per biobank, so this stays format-agnostic.
+/// Source port that turns a biobank's raw export into domain patients. Its one implementation is the
+/// extraction engine (<c>ExtractionPatientSource</c>), which reads an export in whatever form an
+/// extraction file describes, so a new biobank or a changed export format is a new extraction file rather
+/// than a new source. There is exactly one source per biobank, so this stays format-agnostic.
 /// </summary>
 public interface IPatientExportSource
 {

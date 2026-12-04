@@ -113,8 +113,9 @@ internal static class ValueDecoder
                     : string.Equals(text, "false", StringComparison.OrdinalIgnoreCase) ? false
                     : Fail($"'{text}' is neither true nor false");
 
-            // Parsed as biobank_api's XML reader has always parsed a date and time, so the two agree; a date
-            // then refuses a time of day, which the XML reader (having no date-only column) never had to.
+            // Parsed as biobank_api's former XML reader parsed a date and time, which the parity run over
+            // MMCI's archive (#139) confirmed; a date then refuses a time of day, which that reader (having no
+            // date-only column) never had to.
             case FieldType.Date:
                 return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) && date.TimeOfDay == TimeSpan.Zero
                     ? DateOnly.FromDateTime(date)

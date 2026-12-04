@@ -2,7 +2,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using BiobankApi.Application.Abstractions.Export;
 using BiobankApi.Infrastructure.Extraction;
-using BiobankApi.Infrastructure.Xml;
 using BiobankApi.Web.Endpoints;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -10,9 +9,9 @@ using Xunit;
 namespace BiobankApi.IntegrationTests;
 
 /// <summary>
-/// <c>BIOBANK_SOURCE</c> chooses the export source the host registers: today's XML reader by default,
-/// or the extraction engine running the extraction file <c>BIOBANK_EXTRACTION_FILE</c> names - over
-/// the data directory <c>BIOBANK_DATA_PATH</c> names either way.
+/// The export source the host registers: the extraction engine, running the extraction file
+/// <c>BIOBANK_EXTRACTION_FILE</c> names over the data directory <c>BIOBANK_DATA_PATH</c> names. It is the
+/// only reader, so the host refuses to start without an extraction file.
 /// </summary>
 public sealed class ExportSourceSelectionTests
 {
@@ -25,45 +24,33 @@ public sealed class ExportSourceSelectionTests
     };
 
     [Fact]
-    public void TheXmlReaderIsTheDefault()
-    {
-        using var factory = new BiobankWebApplicationFactory(new Dictionary<string, string>());
-
-        Assert.IsType<XmlExportParser>(factory.Services.GetRequiredService<IPatientExportSource>());
-    }
-
-    [Theory]
-    [InlineData("xml", typeof(XmlExportParser))]
-    [InlineData("extraction", typeof(ExtractionPatientSource))]
-    public void BiobankSourceRegistersItsReader(string source, Type expected)
+    public void TheHostReadsExportsThroughTheExtractionEngine()
     {
         using var factory = new BiobankWebApplicationFactory(new Dictionary<string, string>
         {
-            ["BIOBANK_SOURCE"] = source,
             ["BIOBANK_EXTRACTION_FILE"] = MmciExtractionFile,
         });
 
-        Assert.IsType(expected, factory.Services.GetRequiredService<IPatientExportSource>());
+        Assert.IsType<ExtractionPatientSource>(factory.Services.GetRequiredService<IPatientExportSource>());
     }
 
-    [Fact]
-    public void TheExtractionSourceWithoutAnExtractionFileFailsAtStartup()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void TheHostWithoutAnExtractionFileFailsAtStartup(string? extractionFile)
     {
-        using var factory = new BiobankWebApplicationFactory(new Dictionary<string, string> { ["BIOBANK_SOURCE"] = "extraction" });
+        var settings = new Dictionary<string, string>();
+        if (extractionFile is not null)
+        {
+            settings["BIOBANK_EXTRACTION_FILE"] = extractionFile;
+        }
+
+        using var factory = new BiobankWebApplicationFactory(settings);
 
         var exception = Assert.Throws<InvalidOperationException>(() => factory.Services);
 
         Assert.Contains("BIOBANK_EXTRACTION_FILE", exception.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void AnUnknownSourceFailsAtStartup()
-    {
-        using var factory = new BiobankWebApplicationFactory(new Dictionary<string, string> { ["BIOBANK_SOURCE"] = "csv" });
-
-        var exception = Assert.Throws<InvalidOperationException>(() => factory.Services);
-
-        Assert.Contains("BIOBANK_SOURCE", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -72,7 +59,6 @@ public sealed class ExportSourceSelectionTests
         using var exports = new ExportDirectory().WithRecorded("04_lts_genome_accessions.xml");
         using var factory = new BiobankWebApplicationFactory(new Dictionary<string, string>
         {
-            ["BIOBANK_SOURCE"] = "extraction",
             ["BIOBANK_EXTRACTION_FILE"] = MmciExtractionFile,
             ["BIOBANK_DATA_PATH"] = exports.Path,
         });
@@ -99,7 +85,6 @@ public sealed class ExportSourceSelectionTests
         var missing = Path.Join(ExportsPath, "no-such-extraction-file.json");
         using var factory = new BiobankWebApplicationFactory(new Dictionary<string, string>
         {
-            ["BIOBANK_SOURCE"] = "extraction",
             ["BIOBANK_EXTRACTION_FILE"] = missing,
             ["BIOBANK_DATA_PATH"] = ExportsPath,
         });
@@ -118,7 +103,6 @@ public sealed class ExportSourceSelectionTests
         using var directory = new ExportDirectory().With("mmci.json", ExportDirectory.InvalidMmciExtractionFile());
         using var factory = new BiobankWebApplicationFactory(new Dictionary<string, string>
         {
-            ["BIOBANK_SOURCE"] = "extraction",
             ["BIOBANK_EXTRACTION_FILE"] = Path.Join(directory.Path, "mmci.json"),
             ["BIOBANK_DATA_PATH"] = ExportsPath,
         });

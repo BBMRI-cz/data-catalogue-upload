@@ -4,8 +4,8 @@ using System.Text;
 namespace SequencingApi.Infrastructure.DataSource.Mmci;
 
 /// <summary>
-/// Decoding of MMCI's raw source text into typed values — the counterpart of the biobank adapter's
-/// <c>XmlValueReader</c>, and the reason the domain's <c>Normalize</c> deliberately does none of this.
+/// Decoding of MMCI's raw source text into typed values — the counterpart of what the extraction engine
+/// does for biobank_api's exports, and the reason the domain's <c>Normalize</c> deliberately does none of this.
 /// </summary>
 /// <remarks>
 /// Every quirk here was observed in the live tree: instrument reports written in Windows-1250 rather
