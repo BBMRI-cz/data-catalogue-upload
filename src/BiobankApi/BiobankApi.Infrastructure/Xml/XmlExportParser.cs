@@ -2,6 +2,7 @@ using System.Xml;
 using System.Xml.Linq;
 using BiobankApi.Application.Abstractions.Export;
 using BiobankApi.Domain.Patients;
+using BiobankApi.Infrastructure.Extraction;
 using ErrorOr;
 
 namespace BiobankApi.Infrastructure.Xml;

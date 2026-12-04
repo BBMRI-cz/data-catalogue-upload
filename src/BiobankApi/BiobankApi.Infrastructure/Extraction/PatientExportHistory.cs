@@ -2,7 +2,7 @@ using BiobankApi.Domain.Common;
 using BiobankApi.Domain.Patients;
 using ErrorOr;
 
-namespace BiobankApi.Infrastructure.Xml;
+namespace BiobankApi.Infrastructure.Extraction;
 
 /// <summary>
 /// Folds one patient's successive export files into a single <see cref="PatientAggregate"/>. Each
