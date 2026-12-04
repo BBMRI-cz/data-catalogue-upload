@@ -8,7 +8,7 @@ services it reads from. The solution is [`DataCatalogueUpload.slnx`](DataCatalog
 | uploader | [`src/Uploader`](src/Uploader) | Sync service: on an in-process Quartz schedule (and on demand), aggregates per-patient data from the source APIs and saves it into a MOLGENIS EMX2 catalogue. |
 | biobank_api | [`src/BiobankApi`](src/BiobankApi) | Source API service: parses biobank XML exports and serves the patient/sample/clinical endpoints the uploader consumes. |
 | sequencing_api | [`src/SequencingApi`](src/SequencingApi) | Source API service for sequencing data (domain model landed; persistence and endpoints land with #55/#58). Same Clean Architecture layering and in-process Quartz ingestion as biobank_api. |
-| extraction engine | [`src/ExtractionEngine`](src/ExtractionEngine) | Not a service: the shared library that reads a source the way an extraction file says, against the target schema an API publishes. biobank_api serves its target schema at `GET /admin/extraction/schema` and, with `BIOBANK_SOURCE=extraction`, reads its exports' patients, samples and specimens through the engine and MMCI's extraction file (`extraction-files/`). No domain, referenced only from an API's Infrastructure. |
+| extraction engine | [`src/ExtractionEngine`](src/ExtractionEngine) | Not a service: the shared library that reads a source the way an extraction file says, against the target schema an API publishes. biobank_api serves its target schema at `GET /admin/extraction/schema` and reads its exports' patients, samples and specimens only through the engine and MMCI's extraction file (`extraction-files/`). No domain, referenced only from an API's Infrastructure. |
 
 Each service is its own set of projects (Domain / Application / Infrastructure / host) following
 **Clean Architecture + DDD**: a rich domain with aggregates and domain services that enforce their
@@ -28,15 +28,16 @@ dotnet test DataCatalogueUpload.slnx
 docker compose -f compose.uploader.yml up -d uploader-db
 docker compose -f compose.biobank.yml up -d biobank-db
 
-# run the biobank API (applies its EF migrations on startup when RUN_MIGRATIONS=true)
-RUN_MIGRATIONS=true POSTGRES_PORT=5433 \
+# run the biobank API (applies its EF migrations on startup when RUN_MIGRATIONS=true); it reads its
+# exports only through an extraction file, and will not start without one
+RUN_MIGRATIONS=true POSTGRES_PORT=5433 BIOBANK_EXTRACTION_FILE=extraction-files/mmci.json \
   dotnet run --project src/BiobankApi/BiobankApi.Web          # http://localhost:8001
 
 # start an ingest on the running API (also runs weekly via the Quartz schedule), then check on it
 curl -X POST http://localhost:8001/admin/ingest     # 202: started in the background
 curl http://localhost:8001/admin/ingest             # {"running": ..., "last_run": {...}}
 curl http://localhost:8001/admin/extraction/schema  # its target schema: the columns it stores, in Table Schema v2
-curl http://localhost:8001/admin/extraction/gaps    # what the extraction file left undone (after an engine ingest)
+curl http://localhost:8001/admin/extraction/gaps    # what the extraction file left undone (after an ingest)
 
 # point the sync service at a catalogue: copy .env.example to .env and fill in CATALOGUE_TOKEN
 cp .env.example .env

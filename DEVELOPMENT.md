@@ -39,9 +39,9 @@ Both default to `postgres` / `postgres`.
 Configuration is read from **environment variables** (no `.env` files are tracked). Defaults in
 `BiobankOptions` / `SequencingOptions` / `UploaderOptions` match the Docker databases above.
 
-**biobank_api:** `POSTGRES_USER|PASSWORD|DB|HOST|PORT`, `BIOBANK_HOST|PORT`, `BIOBANK_DATA_PATH`,
-`BIOBANK_SOURCE` (`xml`, the default, or `extraction`) and `BIOBANK_EXTRACTION_FILE` (required with
-`extraction`; [`docs/extraction.md`](docs/extraction.md#choosing-the-reader)).
+**biobank_api:** `POSTGRES_USER|PASSWORD|DB|HOST|PORT`, `BIOBANK_HOST|PORT`, `BIOBANK_DATA_PATH` and
+`BIOBANK_EXTRACTION_FILE` - required: the host refuses to start without it; `extraction-files/mmci.json`
+for MMCI's exports ([`docs/extraction.md`](docs/extraction.md#running-the-engine-in-biobank_api)).
 For local runs against `biobank-db`, set `POSTGRES_PORT=5433`.
 
 **sequencing_api:** `POSTGRES_USER|PASSWORD|DB|HOST|PORT`, `SEQUENCING_HOST|PORT`,
@@ -106,14 +106,15 @@ At runtime all three services apply their migrations on startup when `RUN_MIGRAT
 ## Running the services
 
 ```bash
-# biobank API server (http://localhost:8001)
-RUN_MIGRATIONS=true POSTGRES_PORT=5433 dotnet run --project src/BiobankApi/BiobankApi.Web
+# biobank API server (http://localhost:8001), reading BIOBANK_DATA_PATH (default data/exports) through MMCI's extraction file
+RUN_MIGRATIONS=true POSTGRES_PORT=5433 BIOBANK_EXTRACTION_FILE=extraction-files/mmci.json \
+  dotnet run --project src/BiobankApi/BiobankApi.Web
 
 # start biobank ingestion on the running API (also runs weekly via Quartz), then check on it
 curl -X POST http://localhost:8001/admin/ingest    # 202 started, 409 one is already running
 curl http://localhost:8001/admin/ingest            # {"running": false, "last_run": {"ingested": ..., "errors": [...]}}
 curl http://localhost:8001/admin/extraction/schema # {"name": "biobank-api", "version": 1, "tables": {...}}
-curl http://localhost:8001/admin/extraction/gaps   # {"source": ..., "file_hash": ..., "undecided": [...], "found_nothing": [...]}; 404 before an engine ingest
+curl http://localhost:8001/admin/extraction/gaps   # {"source": ..., "file_hash": ..., "undecided": [...], "found_nothing": [...]}; 404 before the first ingest
 
 # sequencing API server (http://localhost:8002)
 RUN_MIGRATIONS=true POSTGRES_PORT=5434 dotnet run --project src/SequencingApi/SequencingApi.Web

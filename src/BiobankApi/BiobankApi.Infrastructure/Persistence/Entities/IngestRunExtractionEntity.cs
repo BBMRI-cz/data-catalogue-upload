@@ -2,8 +2,9 @@ namespace BiobankApi.Infrastructure.Persistence.Entities;
 
 /// <summary>
 /// EF row for the <c>ingest_run_extraction</c> table: the extraction file an engine ingest ran, and the
-/// gap list it left. One row per engine ingest, keyed on the run; an ingest through the XML reader has
-/// none, which is what tells the two apart - an engine ingest that left no gaps still has its row.
+/// gap list it left. One row per engine ingest, keyed on the run. An ingest that ran no extraction file -
+/// one that failed before the engine ran, or one recorded before the engine became the only reader - has
+/// none, while an engine ingest that left no gaps still has its row.
 /// </summary>
 public sealed class IngestRunExtractionEntity
 {

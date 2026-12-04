@@ -4,7 +4,6 @@ using BiobankApi.Application.Abstractions.Repositories;
 using BiobankApi.Infrastructure.Configuration;
 using BiobankApi.Infrastructure.Extraction;
 using BiobankApi.Infrastructure.Persistence;
-using BiobankApi.Infrastructure.Xml;
 using ExtractionEngine;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -13,7 +12,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace BiobankApi.Infrastructure;
 
-/// <summary>Composition of the biobank_api infrastructure layer (EF Core, repository, export source, target schema).</summary>
+/// <summary>
+/// Composition of the biobank_api infrastructure layer: <see cref="AddInfrastructure"/> for the database,
+/// the repositories and the target schema, and <see cref="AddExportSource"/> for the reader an ingest runs.
+/// They are apart because only the host ingests: the training seeder composes the first alone.
+/// </summary>
 public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
@@ -32,18 +35,32 @@ public static class DependencyInjection
         // The target schema this API publishes for extraction files, loaded here so that a schema that does
         // not load throws while the host is being built, before it serves anything.
         var extractionSchema = BiobankExtractionSchema.LoadEmbedded();
+        services.AddSingleton(extractionSchema);
         services.AddSingleton<IExtractionSchema>(extractionSchema);
 
-        // The single export source for this biobank, chosen by BIOBANK_SOURCE; the ingestion handler reads it.
-        // The engine loads its extraction file on each ingest, so a file that is missing fails the ingest, not the host.
-        services.AddSingleton<IPatientExportSource>(_ => options.Source switch
-        {
-            BiobankSource.Extraction => new ExtractionPatientSource(
-                new ExtractionFileOnDisk(options.ExtractionFile!),
-                extractionSchema.Schema,
-                options.BiobankDataPath),
-            _ => new XmlExportParser(options.BiobankDataPath),
-        });
+        return services;
+    }
+
+    /// <summary>
+    /// The single export source for this biobank, which the ingestion handler reads: the extraction engine,
+    /// running the extraction file <c>BIOBANK_EXTRACTION_FILE</c> names over the data directory
+    /// <c>BIOBANK_DATA_PATH</c> names. Throws without <c>BIOBANK_EXTRACTION_FILE</c>, so the host never
+    /// starts without one. The engine loads the file on each ingest, so a file that is missing or fails its
+    /// load checks fails the ingest, not the host.
+    /// </summary>
+    public static IServiceCollection AddExportSource(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        var options = BiobankOptions.FromConfiguration(configuration);
+        var extractionFile = options.ExtractionFile ?? throw new InvalidOperationException(
+            "BIOBANK_EXTRACTION_FILE is not set: biobank_api reads its exports only through the extraction engine, "
+            + "and needs the path of the extraction file to run (extraction-files/mmci.json for MMCI).");
+
+        services.AddSingleton<IPatientExportSource>(provider => new ExtractionPatientSource(
+            new ExtractionFileOnDisk(extractionFile),
+            provider.GetRequiredService<BiobankExtractionSchema>().Schema,
+            options.BiobankDataPath));
 
         return services;
     }

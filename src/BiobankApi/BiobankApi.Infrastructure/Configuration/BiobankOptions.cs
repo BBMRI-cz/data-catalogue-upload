@@ -6,8 +6,8 @@ namespace BiobankApi.Infrastructure.Configuration;
 /// <summary>
 /// Runtime configuration for the biobank API, read from environment variables (the same names
 /// the Python service and the biobank-db container use). Defaults keep the app runnable without
-/// a configured environment; a choice of export source that cannot work throws instead, so the host
-/// never starts with it.
+/// a configured environment - all but the extraction file, which has no default: the host's export
+/// source requires it (<see cref="DependencyInjection.AddExportSource"/>).
 /// </summary>
 public sealed class BiobankOptions
 {
@@ -20,15 +20,15 @@ public sealed class BiobankOptions
     public int BiobankPort { get; init; } = 8001;
 
     /// <summary>
-    /// The data directory holding the biobank's exports (<c>BIOBANK_DATA_PATH</c>). The XML reader reads it;
-    /// under the extraction engine the extraction file's <c>files</c> patterns resolve against it.
+    /// The data directory holding the biobank's exports (<c>BIOBANK_DATA_PATH</c>), against which the
+    /// extraction file's <c>files</c> patterns resolve.
     /// </summary>
     public string BiobankDataPath { get; init; } = "data/exports";
 
-    /// <summary>Which export source reads the exports: <c>BIOBANK_SOURCE</c>, <c>xml</c> unless set.</summary>
-    public BiobankSource Source { get; init; } = BiobankSource.Xml;
-
-    /// <summary>The extraction file the engine runs; required when <see cref="Source"/> is the engine.</summary>
+    /// <summary>
+    /// The extraction file the engine runs over the exports (<c>BIOBANK_EXTRACTION_FILE</c>); null when unset.
+    /// Only the export source needs it, and it refuses to be registered without one.
+    /// </summary>
     public string? ExtractionFile { get; init; }
 
     public string ConnectionString =>
@@ -37,14 +37,7 @@ public sealed class BiobankOptions
     public static BiobankOptions FromConfiguration(IConfiguration configuration)
     {
         var defaults = new BiobankOptions();
-        var source = ParseSource(configuration["BIOBANK_SOURCE"]);
-        var extractionPath = configuration["BIOBANK_EXTRACTION_FILE"];
-        var extractionFile = string.IsNullOrWhiteSpace(extractionPath) ? null : extractionPath.Trim();
-        if (source is BiobankSource.Extraction && extractionFile is null)
-        {
-            throw new InvalidOperationException(
-                "BIOBANK_SOURCE=extraction needs BIOBANK_EXTRACTION_FILE, the path of the extraction file to run.");
-        }
+        var extractionFile = configuration["BIOBANK_EXTRACTION_FILE"];
 
         return new BiobankOptions
         {
@@ -56,28 +49,10 @@ public sealed class BiobankOptions
             BiobankHost = configuration["BIOBANK_HOST"] ?? defaults.BiobankHost,
             BiobankPort = ParseInt(configuration["BIOBANK_PORT"], defaults.BiobankPort),
             BiobankDataPath = configuration["BIOBANK_DATA_PATH"] ?? defaults.BiobankDataPath,
-            Source = source,
-            ExtractionFile = extractionFile,
+            ExtractionFile = string.IsNullOrWhiteSpace(extractionFile) ? null : extractionFile.Trim(),
         };
     }
 
-    private static BiobankSource ParseSource(string? raw) => raw?.Trim().ToLowerInvariant() switch
-    {
-        null or "" or "xml" => BiobankSource.Xml,
-        "extraction" => BiobankSource.Extraction,
-        _ => throw new InvalidOperationException($"BIOBANK_SOURCE is '{raw}'; it must be 'xml' (the default) or 'extraction'."),
-    };
-
     private static int ParseInt(string? raw, int fallback) =>
         int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
-}
-
-/// <summary>The export sources <c>BIOBANK_SOURCE</c> chooses between.</summary>
-public enum BiobankSource
-{
-    /// <summary>Today's hand-written reader of MMCI's XML exports (<c>xml</c>).</summary>
-    Xml,
-
-    /// <summary>The extraction engine, running the extraction file <c>BIOBANK_EXTRACTION_FILE</c> names (<c>extraction</c>).</summary>
-    Extraction,
 }

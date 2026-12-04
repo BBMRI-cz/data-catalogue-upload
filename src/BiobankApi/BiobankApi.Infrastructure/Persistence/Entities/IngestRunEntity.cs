@@ -16,6 +16,6 @@ public sealed class IngestRunEntity
     /// </summary>
     public string Errors { get; set; } = "[]";
 
-    /// <summary>What the extraction engine ran and left undone; null for an ingest through the XML reader.</summary>
+    /// <summary>What the extraction engine ran and left undone; null for an ingest that ran no extraction file.</summary>
     public IngestRunExtractionEntity? Extraction { get; set; }
 }

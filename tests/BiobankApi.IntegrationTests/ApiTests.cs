@@ -24,6 +24,7 @@ public sealed class ApiTests
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("DisableScheduler", "true");
+            builder.UseSetting("BIOBANK_EXTRACTION_FILE", ExportDirectory.MmciExtractionFile);
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IPatientRepository>();

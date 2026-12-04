@@ -11,7 +11,7 @@ see [`training-dataset.md`](training-dataset.md).)
 
 | stack | compose file | services | needs |
 |---|---|---|---|
-| biobank | `compose.biobank.yml` | `biobank-db`, `biobank-api` | `/home/mou/patient_data` |
+| biobank | `compose.biobank.yml` | `biobank-db`, `biobank-api` | `/home/mou/patient_data`, and the checkout's `extraction-files/mmci.json` |
 | sequencing | `compose.sequencing.yml` | `sequencing-db`, `sequencing-api` | `/muni-sc/OrganisedRuns`, `/muni-sc/Libraries`, `/home/export/pseudonymization_table` |
 | uploader | `compose.uploader.yml` | `uploader-db`, `uploader` | nothing on disk |
 
@@ -68,6 +68,13 @@ BIOBANK_BIND=127.0.0.1
 BIOBANK_XML_EXPORT_DIR=/home/mou/patient_data
 ```
 
+biobank_api reads the exports through the extraction engine, the way MMCI's extraction file says
+([`extraction.md`](extraction.md)). `compose.biobank.yml` mounts that file, `extraction-files/mmci.json`,
+from this checkout read-only beside the exports and names it in `BIOBANK_EXTRACTION_FILE`, so there is
+nothing to set in `.env`. Without `BIOBANK_EXTRACTION_FILE` the API refuses to start. The file changes
+only through pull requests: after pulling a change to it, restart the API (`up -d`) and start an ingest,
+so the exports are read again with the new file.
+
 Start it and load the export:
 
 ```bash
@@ -80,7 +87,9 @@ curl -s http://127.0.0.1:8001/admin/ingest
 The `POST` starts the ingest in the background and answers `202` at once (`409` if one is already
 running). The `GET` reports it: `running` until it is done, then `last_run` with how many patients
 were stored, the records that failed and why in `errors`, and `failure` if it could not read the
-exports at all. Repeat the `GET` until `running` is `false`.
+exports at all. `extraction_file_hash` is the sha256 of the extraction file the ingest ran. Repeat the
+`GET` until `running` is `false`. `GET /admin/extraction/gaps` then lists what the extraction file left
+undone: columns it has no line for, and mapped lines that found nothing in any export.
 
 **Never prune the export directory.** Each weekly file lists only the last ~60 days of a patient's
 samples, so the API merges every file a patient ever had
@@ -374,6 +383,16 @@ re-pseudonymized under a **new** identifier, so do this only against a test sche
 **`/patients` returns an empty list, and the ingest reported zero.** The bind mount points at a path
 this host does not have, and Docker created an empty directory rather than failing. Check with
 `docker compose -f compose.biobank.yml exec biobank-api ls /data/exports`.
+
+**`biobank-api` exits at startup with `BIOBANK_EXTRACTION_FILE is not set`.** The compose file in this
+checkout predates the extraction engine, or the environment was overridden. `compose.biobank.yml` sets it
+and mounts `extraction-files/mmci.json`; check with `docker compose -f compose.biobank.yml config`.
+
+**The biobank ingest's `failure` reads `extraction file not found: ...`, or names checks the extraction
+file failed.** The mount of `extraction-files/mmci.json` is wrong, or the file in this checkout does not
+pass its load checks against the API's target schema - every failed check is listed. Nothing was read, and
+the stored patients are unchanged. Check with
+`docker compose -f compose.biobank.yml exec biobank-api ls -l /data/extraction-files`.
 
 **The sequencing ingest starts and never finishes.** The `/muni-sc` trees are NFSv3 and their lock
 manager does not answer, so a file open blocks forever with no timeout and no error.

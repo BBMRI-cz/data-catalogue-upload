@@ -15,7 +15,9 @@ public sealed class ExtractionSchemaEndpointTests
     public async Task ServesTheEmbeddedSchemaUnchangedAsJson()
     {
         using var baseFactory = new WebApplicationFactory<Program>();
-        using var factory = baseFactory.WithWebHostBuilder(builder => builder.UseSetting("DisableScheduler", "true"));
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder
+            .UseSetting("DisableScheduler", "true")
+            .UseSetting("BIOBANK_EXTRACTION_FILE", ExportDirectory.MmciExtractionFile));
         using var client = factory.CreateClient();
 
         using var response = await client.GetAsync("/admin/extraction/schema");

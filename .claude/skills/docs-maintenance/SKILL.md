@@ -46,7 +46,8 @@ Cross-check each item against the live code/config:
 6. **Type & service names.** Domain services, aggregates, ports, and helpers named in docs/skills must exist
    (`FingerprintSyncPlanner`, `Fingerprint.Of`, the sync handler's `PayloadFingerprint`, the uploader's mappers
    in `Mapping/` - `CataloguePatientMapper`/`CatalogueSampleMapper` for the biobank, one per other source (there is
-   no single `SourceMapper` any more), `XmlValueReader`,
+   no single `SourceMapper` any more), the biobank's `ExtractionPatientSource`/`PatientRecordBinder` (the XML
+   reader - `XmlExportParser`, `XmlPatientReader`, `XmlValueReader` - was deleted in #139),
    the `I*Gateway`/`I*Repository` ports). The biobank has no domain "cleaning service"; the uploader has no
    "FingerprintCalculator" - don't reintroduce names that aren't in the code.
 7. **No Python residue.** No `pytest`, `mypy`, `ruff`, `uv`, `dataclass`, `Protocol`, `apps/`, `alembic`,

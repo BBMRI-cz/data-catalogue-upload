@@ -36,6 +36,9 @@ services:
       RUN_MIGRATIONS: "true"
       # The data directory holding the exports the ingest reads (weekly Quartz job + POST /admin/ingest).
       BIOBANK_DATA_PATH: /data/exports
+      # The extraction file the engine reads those exports through - MMCI's, from this checkout, so a
+      # change to it arrives through a pull request like any other. The host refuses to start without it.
+      BIOBANK_EXTRACTION_FILE: /data/extraction-files/mmci.json
     depends_on:
       - biobank-db
     ports:
@@ -46,6 +49,7 @@ services:
       - "${BIOBANK_BIND:-127.0.0.1}:8001:8001"
     volumes:
       - "${BIOBANK_XML_EXPORT_DIR:-/home/mou/patient_data}:/data/exports:ro"
+      - "./extraction-files/mmci.json:/data/extraction-files/mmci.json:ro"
 
 volumes:
   biobank_db_data:
