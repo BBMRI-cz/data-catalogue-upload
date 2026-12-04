@@ -36,13 +36,16 @@ internal sealed record InputPlan(
 /// <param name="ParentKeys">A child table's foreign keys to its parent table, whose columns the engine
 /// fills from the parent record; empty for a top-level table.</param>
 /// <param name="Children">The tables read under each of this table's records.</param>
+/// <param name="Repeats">How a top-level table's records recur across data files; null for a child table,
+/// which is read under its parent's records.</param>
 internal sealed record TablePlan(
     SchemaTable Table,
     InputPlan Input,
     string RecordPath,
     IReadOnlyList<ColumnPlan> Columns,
     IReadOnlyList<SchemaForeignKey> ParentKeys,
-    IReadOnlyList<TablePlan> Children);
+    IReadOnlyList<TablePlan> Children,
+    RepeatStrategy? Repeats);
 
 /// <summary>A <c>mapped</c> line: where its column's value comes from and how the source spells it.</summary>
 /// <param name="Select">An XPath relative to the record.</param>
