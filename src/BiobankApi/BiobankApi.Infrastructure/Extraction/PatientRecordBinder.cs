@@ -17,8 +17,23 @@ internal static class PatientRecordBinder
     /// <summary>The target schema table a patient is read from.</summary>
     public const string Table = "patient";
 
-    public static ErrorOr<PatientAggregate> Bind(ExtractedRecord patient)
+    /// <summary>
+    /// Binds a patient record read under <paramref name="repeats"/>. Under
+    /// <see cref="RepeatStrategy.Once"/> the record is the whole patient, so the consent rule is applied
+    /// here, before the final <c>Create(...)</c>: a patient whose consent is false keeps no samples,
+    /// specimens or accession numbers - which are not bound at all, so nothing the domain would refuse in
+    /// them can keep the patient from being withdrawn. Under <see cref="RepeatStrategy.Accumulate"/> it is
+    /// one data file's copy, bound exactly as the XML reader binds a file - so a copy that withdraws consent
+    /// but still lists samples fails, for parity - and <c>PatientExportHistory</c> applies the rule to the
+    /// folded patient.
+    /// </summary>
+    public static ErrorOr<PatientAggregate> Bind(ExtractedRecord patient, RepeatStrategy repeats)
     {
+        if (repeats is RepeatStrategy.Once && patient.GetBoolean("consent") is false)
+        {
+            return Create(patient, [], [], []);
+        }
+
         // Every child is bound and every refusal kept, tissue, serum and genome samples then specimens, as
         // the XML reader keeps them: one refused sample fails the patient, naming each refusal.
         var errors = new List<Error>();
@@ -77,17 +92,23 @@ internal static class PatientRecordBinder
             return errors;
         }
 
-        return PatientAggregate.Create(
+        return Create(patient, patient.GetList("accession_numbers"), samples, specimens);
+    }
+
+    private static ErrorOr<PatientAggregate> Create(
+        ExtractedRecord patient,
+        IReadOnlyList<string> accessionNumbers,
+        IReadOnlyList<Sample> samples,
+        IReadOnlyList<DiagnosticSpecimen> specimens) => PatientAggregate.Create(
             patient.GetString("patient_id") ?? string.Empty,
             patient.GetString("biobank"),
             patient.GetBoolean("consent"),
             Category<Sex>(patient, "sex"),
             patient.GetInteger("birth_year"),
             patient.GetInteger("birth_month"),
-            patient.GetList("accession_numbers"),
+            accessionNumbers,
             samples,
             specimens);
-    }
 
     private static ErrorOr<TissueSample> BindTissue(ExtractedRecord tissue) => TissueSample.Create(
         tissue.GetString("sample_id") ?? string.Empty,
