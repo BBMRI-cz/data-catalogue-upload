@@ -10,8 +10,8 @@ extraction engine and one for the training seeder:
 
 ```
 tests/
-├── BiobankApi.UnitTests             DomainModelsTests (aggregates/factories), XmlPatientReaderTests (pure XML->domain), BiobankExtractionSchemaTests (the embedded target schema loads; a broken one throws)
-├── BiobankApi.IntegrationTests      ApiTests, AdminEndpointTests, ExtractionSchemaEndpointTests, ExtractionSchemaPinTests, ExtractionPatientSourceTests (MMCI's extraction file through the engine-backed source over the recorded exports, against the XML reader; a patient's weekly exports folded under accumulate, a repeated patient id refused under once, and the consent rule under both; the extraction report it carries), ExportSourceSelectionTests (BIOBANK_SOURCE registers the right reader; startup failures), ExtractionGapsEndpointTests (an engine ingest, then the gap list and the hash; 404 before one), ScheduledIngestTests, IngestRunRepositoryTests, IngestRunMapperTests (the run log's rows: each gap at its position, read back in position order), IngestStatusResponseMapperTests, ExtractionGapsResponseMapperTests, RepositoryTests, MapperTests, XmlValueReaderTests, XmlExportParserTests
+├── BiobankApi.UnitTests             DomainModelsTests (aggregates/factories), BiobankExtractionSchemaTests (the embedded target schema loads; a broken one throws)
+├── BiobankApi.IntegrationTests      ApiTests, AdminEndpointTests, ExtractionSchemaEndpointTests, ExtractionSchemaPinTests, ExtractionPatientSourceTests (MMCI's extraction file through the engine-backed source over the recorded exports and inline ones: every patient's header, samples and specimens, value cleaning, birth-month spellings, malformed and refused records; a patient's weekly exports folded under accumulate, a repeated patient id refused under once, and the consent rule under both; the extraction report it carries), ExportSourceSelectionTests (the host registers the engine-backed source; no BIOBANK_EXTRACTION_FILE fails startup; ingests through the host), ExtractionGapsEndpointTests (an engine ingest, then the gap list and the hash; 404 before one), ScheduledIngestTests, IngestRunRepositoryTests, IngestRunMapperTests (the run log's rows: each gap at its position, read back in position order), IngestStatusResponseMapperTests, ExtractionGapsResponseMapperTests, RepositoryTests, MapperTests
 ├── SequencingApi.UnitTests          DomainModelsTests, NormalizationTests (aggregates/factories), Mmci*Tests (pure source parsers)
 ├── SequencingApi.IntegrationTests   ApiTests, SequencingEndpointTests, AdminEndpointTests, ScheduledIngestTests, IngestRunRepositoryTests, IngestStatusResponseMapperTests, RepositoryTests, MapperTests, StatsReaderTests, MmciSequencingDataSourceTests, IngestEndToEndTests
 ├── Uploader.UnitTests               FingerprintSyncPlannerTests, FingerprintTests, CataloguePatientMapperTests, CatalogueSampleMapperTests, CatalogueSequencingMapperTests, UploaderMapperTests, UploaderMapperFieldParityTests, BiobankMappingTests, SequencingMappingTests, RunCatalogueSyncHandlerTests, TermResolutionTests, UnmappedListTests, RuleMappingTableTests
@@ -23,16 +23,18 @@ tests/
 Framework is **xUnit** (`[Fact]` / `[Theory]`) with plain `Assert.*`. **No FluentAssertions, no Moq /
 NSubstitute** - assertions are explicit and ports are faked by hand.
 
-- **UnitTests** reference `*.Application` + `*.Domain` (and, for BiobankApi, `*.Infrastructure` so the internal,
-  pure `XmlPatientReader` can be driven from an inline `XElement`): still pure, no I/O.
+- **UnitTests** reference `*.Application` + `*.Domain` (and, for BiobankApi, `*.Infrastructure` so the internal
+  `BiobankExtractionSchema` can be loaded from inline JSON): still pure, no I/O.
   **The one exception is `ExtractionEngine.UnitTests`**, the engine's only test project: its entry point,
   `Extractor.Extract`, takes a data directory, so `ExtractorTests`, `ChildTableTests`,
   `ExtractionFileCheckTests`, `GapListTests` and `RepeatsTests` (and `ExtractionFileOnDiskTests`, for the file port) write
   their XML and extraction files to a throwaway `DataDirectory` - the seam #131 names for the engine.
   Everything else in it stays pure.
 - **IntegrationTests** reference `*.Infrastructure` (+ `*.Web` for the API): they touch a real EF Core engine
-  (in-memory SQLite), read real export files from disk (`XmlExportParserTests` over `TestData/Exports`), or
-  spin up the web host.
+  (in-memory SQLite), read real export files from disk (`ExtractionPatientSourceTests` over `TestData/Exports`
+  and the throwaway `ExportDirectory`), or spin up the web host. A host built for a test needs
+  `BIOBANK_EXTRACTION_FILE` (`BiobankWebApplicationFactory` sets MMCI's when it fakes the source), because
+  biobank_api refuses to start without one.
 
 ## Running
 
@@ -67,13 +69,16 @@ failed prior -> UPDATE, and an ineligible patient never published -> no operatio
 means "already uploaded" needs `Status = Synced` **and** a `CatalogueRemoteId`. Build the prior state and assert the returned
 operations.
 
-**XML parsing.** `XmlPatientReaderTests` (unit) feeds inline `XElement.Parse(...)` patient XML and asserts the
-mapped `PatientAggregate` per schema category, plus whole-patient-atomic failure (`result.IsError`).
-`XmlExportParserTests` (integration) runs `XmlExportParser` over the dummy `*.xml` files in `TestData/Exports`
-(copied to the test output) and asserts valid patients parse, invalid/malformed files are reported as
-`ExportParseError`s, and a missing or empty directory is an error. The merge cases (a patient's samples
-surviving later files, newer listings replacing older rows, newest consent winning) write one patient's
-successive weekly files to a temp dir through the `ParseFiles` helper instead.
+**Reading exports.** `ExtractionPatientSourceTests` (integration) runs `ExtractionPatientSource` - the extraction
+engine with MMCI's `extraction-files/mmci.json`, linked into the test output - over the dummy `*.xml` files in
+`TestData/Exports` (copied to the test output) and over exports written inline into a throwaway
+`ExportDirectory`, and asserts the mapped `PatientAggregate`s field by field: each recorded export's patient,
+value cleaning, birth-month spellings, invalid/malformed files reported as `ExportParseError`s against the
+file, and a missing or empty directory or a bad extraction file as an error. The fold cases (a patient's
+samples surviving later files, newer listings replacing older rows, newest consent winning) write one
+patient's successive weekly files the same way. The expected values are the ones the deleted XML reader
+gave, as the parity run over MMCI's archive (#139) confirmed - pin them directly, never against another
+reader.
 
 **FluentValidation validators.** When a request gains an `AbstractValidator<TRequest>`, unit-test it directly -
 `new TRequestValidator().Validate(request)` then assert `result.IsValid` / inspect `result.Errors` with plain

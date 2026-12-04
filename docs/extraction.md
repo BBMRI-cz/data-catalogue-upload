@@ -1,7 +1,7 @@
 # Extraction: reading a source through an extraction file
 
-A source API stores what a source holds, but how it reads that source is written in C#: biobank_api
-knows one format, MMCI's weekly XML exports, through `XmlPatientReader`. The **extraction engine**
+A source API stores what a source holds, but how it read that source used to be written in C#: biobank_api
+knew one format, MMCI's weekly XML exports, through a hand-written XML reader. The **extraction engine**
 replaces that code with a file. An approved **extraction file** says, for every column the API stores,
 where the value comes from in the source and how the source spells it; the engine reads the data files
 that way and hands back plain records. A new biobank, or a change in MMCI's export format, then means a
@@ -25,16 +25,18 @@ far it covers:
 - [Decoding](#decoding) - how selected text becomes a column's value, and when it fails its record.
 - [What an extraction returns](#what-an-extraction-returns) - records, per-record errors, and the errors
   that stop it.
-- [Choosing the reader](#choosing-the-reader) - `BIOBANK_SOURCE`, and what biobank_api does with the
-  records.
+- [Running the engine in biobank_api](#running-the-engine-in-biobank_api) - `BIOBANK_EXTRACTION_FILE`,
+  and what biobank_api does with the records.
 - [The gap list](#the-gap-list) - what an extraction file left undone, recorded with its hash on every
   engine ingest and served at `GET /admin/extraction/gaps`.
 - [MMCI's extraction file](#mmcis-extraction-file) - the hand-written file for MMCI's weekly exports.
+- [The parity run](#the-parity-run) - how the engine was compared with the XML reader it replaced, over
+  MMCI's whole archive, before that reader was deleted.
 
 The engine reads a top-level table and the child tables under it - for biobank_api, the patient with
-their samples and specimens - and a patient recurring across MMCI's weekly exports is folded as the XML
-reader folds it ([Repeats](#repeats)). The parity run comes with #139; until then biobank_api reads its
-exports with the XML reader unless `BIOBANK_SOURCE` says otherwise, and production keeps the default.
+their samples and specimens - and a patient recurring across MMCI's weekly exports is folded
+([Repeats](#repeats)). It is biobank_api's only reader: [the parity run](#the-parity-run) (#139) found it
+reading MMCI's whole archive exactly as the XML reader it replaced, which was then deleted.
 
 ## The engine
 
@@ -355,8 +357,8 @@ copies to fold. The engine folds nothing itself: what a fold keeps is the API's 
 `ExtractionPatientSource` binds the `patient` records by the strategy the result gives for `patient`:
 
 - **`accumulate`**, MMCI's. Each record is one export's copy of a patient, which `PatientRecordBinder` binds
-  exactly as `XmlPatientReader` binds a file. A patient's copies are then folded by `PatientExportHistory`,
-  the same export history the XML reader folds with, unchanged:
+  on its own. A patient's copies are then folded by `PatientExportHistory`, the export history the XML
+  reader folded with, unchanged:
   - the header (consent, sex, birth date and the patient's accession numbers) comes from the newest file;
   - samples are gathered per sample type + sample id, the newest listing of a sample replacing all its
     older rows;
@@ -365,7 +367,7 @@ copies to fold. The engine folds nothing itself: what a fold keeps is the API's 
   - patients come out in the order they were first seen.
 
   A copy that fails to bind is reported against its data file and left out of the fold, so the patient
-  keeps the header of their last copy that bound, as under the XML reader.
+  keeps the header of their last copy that bound.
 - **`once`**. Each record is a whole patient, read from one export and bound on its own.
 
 **The consent rule.** A finished patient whose consent is false keeps no samples, specimens or accession
@@ -376,17 +378,17 @@ all, so nothing the domain would refuse in them can keep the patient from being 
 the engine cannot decode still fails a withdrawn patient's record, as it fails any: the engine knows
 nothing of consent.
 
-One behaviour of today's reader is kept for parity. Each export is bound on its own before the fold, so a
-**newest file with `consent="false"` that still lists samples fails as a record** - the domain refuses a
-patient without consent who carries clinical data - instead of withdrawing the patient, who keeps their
-older files' header and samples. The parity run over the real archive (#139) will show whether MMCI ever
-writes such a file.
+One behaviour of the XML reader is kept. Each export is bound on its own before the fold, so a **newest
+file with `consent="false"` that still lists samples fails as a record** - the domain refuses a patient
+without consent who carries clinical data - instead of withdrawing the patient, who keeps their older
+files' header and samples. MMCI does not write such a file: [the parity run](#the-parity-run) found no
+export with `consent="false"` that lists a sample, a specimen or an accession number.
 
 ## Load checks
 
 A broken extraction file is caught when it loads, before any data file is opened: `Extract` returns an
 error rather than an extraction of nothing, and biobank_api's ingest fails with every reason in its run
-log ([Choosing the reader](#choosing-the-reader)). The checks run in two stages, and each reports every
+log ([Running the engine in biobank_api](#running-the-engine-in-biobank_api)). The checks run in two stages, and each reports every
 problem it finds at once, each with the path to where it sits (`tables.patient.columns.sex`).
 
 ### The JSON Schema
@@ -464,8 +466,8 @@ The text a line selects becomes its column's value in four steps, in this order:
 | `string` with `categories` | A listed value in any case: `Male` and `MALE` are `male`. Anything else fails. | the value as the target schema lists it |
 | `integer` | A whole number in invariant culture, with an optional sign: `42`, `+42`, `-3`. Not `4.0`, `1,000` or one past 32 bits. | an `int` |
 | `boolean` | `true` or `false`, in any case. | a `bool` |
-| `date` | A date, parsed as biobank_api's XML reader has always parsed a date and time (.NET's lenient invariant-culture parse), then refused if it carries a time of day - a rule the XML reader never needed, having no date-only column. | a `DateOnly` |
-| `datetime` | A date with or without a time of day, parsed the same way; a date alone is midnight. An offset (`Z`, `+01:00`) is converted to the host's local time, as the XML reader does. | a `DateTime` |
+| `date` | A date, parsed as biobank_api's former XML reader parsed a date and time (.NET's lenient invariant-culture parse), then refused if it carries a time of day - a rule that reader never needed, having no date-only column. | a `DateOnly` |
+| `datetime` | A date with or without a time of day, parsed the same way; a date alone is midnight. An offset (`Z`, `+01:00`) is converted to the host's local time, as the XML reader did. | a `DateTime` |
 | `list` | Each selected node goes through steps 1-3 on its own; empty and null items are dropped. | a list of strings, empty when nothing is left |
 
 A null value skips step 4: the column is empty. **There are no value maps**: nothing in an extraction
@@ -524,24 +526,26 @@ reader treats as a failed ingest (a missing export directory, no exports in it):
 Every input's data files are found before any is read, so a missing directory never leaves a run half
 done.
 
-## Choosing the reader
+## Running the engine in biobank_api
 
-biobank_api reads its exports through one `IPatientExportSource`, chosen when the host starts:
+biobank_api reads its exports through one `IPatientExportSource`, the engine-backed
+`ExtractionPatientSource`, registered by `AddExportSource` when the host starts:
 
 | Setting | Meaning |
 |---------|---------|
-| `BIOBANK_SOURCE` | `xml` (the default) for today's XML reader, `extraction` for the engine. Any other value stops the host at startup. |
-| `BIOBANK_EXTRACTION_FILE` | The path of the extraction file the engine runs. `BIOBANK_SOURCE=extraction` without it stops the host at startup, so a misconfigured deployment never runs an ingest. |
-| `BIOBANK_DATA_PATH` | The data directory holding the exports. The XML reader reads it; under the engine the extraction file's `files` globs resolve against it. |
+| `BIOBANK_EXTRACTION_FILE` | The path of the extraction file the engine runs. Required: without it, or with it blank, the host stops at startup, so a misconfigured deployment never runs an ingest. |
+| `BIOBANK_DATA_PATH` | The data directory holding the exports, against which the extraction file's `files` globs resolve. |
 
 ```bash
-BIOBANK_SOURCE=extraction \
 BIOBANK_EXTRACTION_FILE=extraction-files/mmci.json \
 BIOBANK_DATA_PATH=data/exports \
   dotnet run --project src/BiobankApi/BiobankApi.Web
 ```
 
-Under `extraction`, `ExtractionPatientSource` is registered behind the unchanged port. Each ingest it:
+The training seeder composes biobank_api's `AddInfrastructure` without `AddExportSource`: it writes
+through the repositories and never ingests, so it needs no extraction file.
+
+Each ingest:
 
 1. **Loads the extraction file** once, through the file port (`ExtractionFileOnDisk`). A configured file
    that is missing fails the ingest, and `GET /admin/ingest` shows why: `"failure": "extraction file not
@@ -553,21 +557,17 @@ Under `extraction`, `ExtractionPatientSource` is registered behind the unchanged
 3. **Binds each `patient` record** with the records read under it (`PatientRecordBinder`): each
    `tissue_sample`, `serum_sample` and `genome_sample` through its sample type's `Create(...)`, each
    `diagnostic_specimen` through `DiagnosticSpecimen.Create(...)`, then the patient through
-   `PatientAggregate.Create(...)` - with the arguments, and in the order, `XmlPatientReader` uses. Every
-   refused sample or specimen is kept and the patient fails naming each, so a patient the domain refuses
-   fails with the XML reader's reasons (`freeze_time cannot precede cut_time`). Under `accumulate` it
-   then folds each patient's copies with the export history, and under either strategy a patient without
-   consent keeps no clinical data ([biobank_api: the fold and the consent rule](#biobank_api-the-fold-and-the-consent-rule)).
+   `PatientAggregate.Create(...)`. Every refused sample or specimen is kept and the patient fails naming
+   each, so a patient the domain refuses fails with the domain's reasons (`freeze_time cannot precede
+   cut_time`). Under `accumulate` it then folds each patient's copies with the export history, and under
+   either strategy a patient without consent keeps no clinical data
+   ([biobank_api: the fold and the consent rule](#biobank_api-the-fold-and-the-consent-rule)).
 4. **Reports each failure** as an `ExportParseError` whose `source` is `extraction:<export path>`, whose
-   `reference` is the data file - as the XML reader reports one - and whose `reason` is
-   `column: reason` when one column failed (`sex: 'X' is not one of male, female`,
-   `tissue_sample.cut_time: 'yesterday' is not a date and time`).
+   `reference` is the data file, and whose `reason` is `column: reason` when one column failed
+   (`sex: 'X' is not one of male, female`, `tissue_sample.cut_time: 'yesterday' is not a date and time`).
+   A data file that is not well-formed XML is reported against it with the parser's own message.
 5. **Reports the extraction** on the port's `ExportParseResult.Extraction` - the extraction file's hash, its
-   `source` and the [gap list](#the-gap-list) - which the ingest writes to its run log as it finishes. The
-   XML reader leaves it null.
-
-`xml` stays the default until the parity run (#139) has compared both readers over MMCI's real archive;
-switching is a later issue, gated on it.
+   `source` and the [gap list](#the-gap-list) - which the ingest writes to its run log as it finishes.
 
 ## The gap list
 
@@ -607,8 +607,9 @@ empty.
 
 ### The run log
 
-An engine ingest stores them in three tables beside `ingest_run`, written as it finishes. An ingest through
-the XML reader, and one that could not run at all, writes none of them.
+An engine ingest stores them in three tables beside `ingest_run`, written as it finishes. An ingest that
+could not run at all writes none of them, and neither did an ingest through the XML reader that came
+before the engine, whose runs may still be in the table.
 
 | Table | One row per | Holds |
 |-------|-------------|-------|
@@ -663,7 +664,7 @@ for the `patient` table and the four tables read under it. The `patient` table:
 | Column | Line |
 |--------|------|
 | `patient_id`, `biobank`, `consent`, `sex`, `birth_year` | The `id`, `biobank`, `consent`, `sex` and `year` attributes of `<patient>`. |
-| `birth_month` | The `month` attribute, an `xs:gMonth` written `--MM`. `match` `^(?:--)?([+-]?[0-9]+)$` drops the leading `--` and keeps the number after it - as the XML reader always has, a bare `7` included - leaving the range (1-12) to the domain. |
+| `birth_month` | The `month` attribute, an `xs:gMonth` written `--MM`. `match` `^(?:--)?([+-]?[0-9]+)$` drops the leading `--` and keeps the number after it - as the XML reader did, a bare `7` included - leaving the range (1-12) to the domain. |
 | `accession_numbers` | Each `<Number>` in the `<AccessionNumbers>` directly under `<patient>`. |
 
 The child tables, each read relative to its `<patient>`:
@@ -673,26 +674,45 @@ The child tables, each read relative to its `<patient>`:
 | `tissue_sample` | `bbm:LTS/bbm:tissue` | The `sampleId`, `number` (`event_number`), `year` (`collection_year`), `biopsy` and `predictive_number` attributes; the `materialType`, `samplesNo`, `availableSamplesNo`, `diagnosis`, `pTNM`, `morphology`, `cutTime`, `freezeTime` and `retrieved` elements; each `<Number>` in its own `<AccessionNumbers>`. |
 | `serum_sample` | `bbm:LTS/bbm:serum` | The same attributes, the same counts and accession numbers, and `materialType`, `diagnosis`, `takingDate` and `retrieved`. |
 | `genome_sample` | `bbm:LTS/bbm:genome` | The same attributes, the same counts and accession numbers, and `materialType`, `takingDate` and `retrieved`. |
-| `diagnostic_specimen` | `.//bbm:diagnosisMaterial` | The `sampleId`, `number` (`specimen_number`) and `year` attributes, and `materialType`, `diagnosis`, `takingDate` and `retrieved`. `<diagnosisMaterial>` sits under `<STS>` and occasionally under `<LTS>`, so it is found anywhere under the patient, as the XML reader finds it. |
+| `diagnostic_specimen` | `.//bbm:diagnosisMaterial` | The `sampleId`, `number` (`specimen_number`) and `year` attributes, and `materialType`, `diagnosis`, `takingDate` and `retrieved`. `<diagnosisMaterial>` sits under `<STS>` and occasionally under `<LTS>`, so it is found anywhere under the patient, as the XML reader found it. |
 
 - **`patient` declares `"repeats": "accumulate"`**: every weekly export lists the patient again, with only
   the last ~60 days of samples and specimens, so biobank_api folds the copies with the export history
   ([Repeats](#repeats)).
 - **`biopsy` and `predictive_number` carry `"null_values": ["-"]`**: MMCI writes `-` for "no biopsy" and
-  "no predictive number", which the XML reader has always read as empty.
+  "no predictive number", which the XML reader read as empty.
 - **No child table has a line for `patient_id`**: the engine fills it from the patient
   ([Child tables and parent keys](#child-tables-and-parent-keys)).
 - Every other value is kept as MMCI writes it - material codes, ICD-10 diagnoses without a dot, pTNM as
   the pathologist wrote it - and `retrieved` is one of the target schema's categories in any case.
 
-`ExtractionPatientSourceTests` runs it over the recorded test exports and checks that every patient - its
-header, samples and specimens - is the one the XML reader gives, that each spelling of a birth month reads
-as the XML reader reads it, and that a malformed export, a patient the domain refuses and a sample the
-domain refuses are reported against the same file with the same reason. Over one patient's successive
-exports it checks that aged-out samples are kept and the header comes from the newest file, that the fold
-matches the XML reader's, and that a patient without consent keeps no clinical data - under `accumulate`,
-and under `once` with the file's `repeats` switched, which also refuses a patient id read twice.
+`ExtractionPatientSourceTests` runs it over the recorded test exports and checks every patient's header,
+samples and specimens; each spelling of a birth month; how values are cleaned (padding, case, blank
+accession numbers, `-`); and that a malformed export, a patient the domain refuses and a sample the domain
+refuses are reported against their file with their reason. Over one patient's successive exports it checks
+that aged-out samples are kept, the header comes from the newest file and a newer listing of a sample
+replaces its older rows, and that a patient without consent keeps no clinical data - under `accumulate`,
+and under `once` with the file's `repeats` switched, which also refuses a patient id read twice. Its
+expected values are the ones the XML reader gave.
 
-One difference is known: a data file in which `/bbm:patient` matches nothing - a renamed root element or
-namespace - gives no record and no error, where the XML reader would still read the root's attributes. The
-parity run (#139) compares both readers over the real archive, and is where such a file would show.
+## The parity run
+
+Before the XML reader was deleted, #139 compared it with the engine over MMCI's real archive, on the
+biobank host. Two throwaway biobank_api instances, beside production, each with its own database on tmpfs,
+ingested the whole archive read-only: one through the XML reader, one through the engine and
+`extraction-files/mmci.json`. The comparison ran on the host and printed only table and column names,
+counts and the kind of each difference, never a value or an identifier. Its report, with the counts, is on
+#139.
+
+- **The stored patients were equal** in all five tables, row for row, every column but the surrogate ids
+  compared as a multiset.
+- **Both ingests had the same counts and failed the same records for the same reasons.** The only
+  difference was the `extraction:` source prefix. No value failed to decode, so the engine's own wording
+  for that never came up.
+- **The gap list had no `undecided` column.**
+- **No export says `consent="false"` and still lists a sample, a specimen or an accession number**, so the
+  record failure kept from the XML reader ([Repeats](#repeats)) never happens on MMCI's data.
+- **Every export that parses has MMCI's `<patient>` as its root.** A data file in which `/bbm:patient`
+  matches nothing - a renamed root element or namespace - would give no record and no error, where the XML
+  reader read the root's attributes whatever its name; MMCI's archive has none. The exports that do not
+  parse are empty files, which both readers reported the same way.

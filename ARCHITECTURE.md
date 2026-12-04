@@ -135,13 +135,15 @@ flowchart LR
 
 The engine parses the *target schema* each API publishes - its tables and columns in Frictionless Table
 Schema v2 - and biobank_api serves its own at `GET /admin/extraction/schema`. Its one entry point,
-`Extractor.Extract`, runs an extraction file over a data directory and returns plain records. With
-`BIOBANK_SOURCE=extraction`, biobank_api's engine-backed `ExtractionPatientSource` sits behind the
-unchanged `IPatientExportSource` port and binds each patient record, with the samples and specimens the
-engine read under it, through the domain's `Create(...)` factories. MMCI's extraction file declares
-`repeats: accumulate` on `patient`, so the engine returns each weekly export's copy of a patient and the
-source folds them with the XML reader's own export history; under the default `once`, the engine refuses a
-patient id read twice. The XML reader stays the default until the parity run (#139). Each engine ingest
+`Extractor.Extract`, runs an extraction file over a data directory and returns plain records. It is
+biobank_api's only reader: the engine-backed `ExtractionPatientSource` sits behind the
+`IPatientExportSource` port, runs the extraction file `BIOBANK_EXTRACTION_FILE` names (the host refuses to
+start without one) and binds each patient record, with the samples and specimens the engine read under
+it, through the domain's `Create(...)` factories. MMCI's extraction file declares `repeats: accumulate` on
+`patient`, so the engine returns each weekly export's copy of a patient and the source folds them with its
+export history; under the default `once`, the engine refuses a patient id read twice. The hand-written XML
+reader it replaced was deleted once the parity run over MMCI's whole archive (#139) found the two storing
+the same patients. Each engine ingest
 records the extraction file's hash and a gap list - the columns the file has no line for, and the mapped
 lines that found nothing - in its run log (`ingest_run_extraction` and its gap rows), served at
 `GET /admin/extraction/gaps`. [`docs/extraction.md`](docs/extraction.md) covers the engine, the target
