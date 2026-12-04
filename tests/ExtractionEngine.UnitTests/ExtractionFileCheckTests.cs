@@ -113,6 +113,22 @@ public sealed class ExtractionFileCheckTests
     }
 
     [Theory]
+    [InlineData("once")]
+    [InlineData("accumulate")]
+    public void AChildTableThatDeclaresRepeatsStopsTheExtraction(string repeats)
+    {
+        var result = Extract(ExtractionFileText(Person(PersonId) + "," + $$"""
+            "visit": {
+              "record": { "path": "p:visit" },
+              "repeats": "{{repeats}}",
+              "columns": { "visit_id": { "decision": "mapped", "select": "@id" } }
+            }
+            """));
+
+        AssertInvalid(result, "tables.visit.repeats is declared on a child table; only a top-level table repeats, as a child table is read under its parent's records");
+    }
+
+    [Theory]
     [InlineData("maybe")]
     [InlineData("Mapped")]
     [InlineData("undecided")]

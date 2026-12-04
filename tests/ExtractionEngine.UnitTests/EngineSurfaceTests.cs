@@ -28,6 +28,7 @@ public sealed class EngineSurfaceTests
                 "ExtractionEngine.GapList",
                 "ExtractionEngine.IExtractionFileProvider",
                 "ExtractionEngine.RecordError",
+                "ExtractionEngine.RepeatStrategy",
                 "ExtractionEngine.Schema.FieldType",
                 "ExtractionEngine.Schema.SchemaField",
                 "ExtractionEngine.Schema.SchemaForeignKey",

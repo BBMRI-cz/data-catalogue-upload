@@ -2,6 +2,7 @@ using ErrorOr;
 using ExtractionEngine.Decoding;
 using ExtractionEngine.Files;
 using ExtractionEngine.Reading;
+using ExtractionEngine.Repeats;
 using ExtractionEngine.Schema;
 
 namespace ExtractionEngine;
@@ -54,6 +55,7 @@ public static class Extractor
         var tallies = new Dictionary<string, ColumnTally>(StringComparer.Ordinal);
         foreach (var table in plan.Value.Tables)
         {
+            var reads = new List<TopLevelRead>();
             foreach (var dataFile in dataFiles[table.Input])
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -61,17 +63,22 @@ public static class Extractor
                 var read = XmlRecordReader.Read(dataFile.Path, table);
                 if (read.IsError)
                 {
-                    errors.Add(new RecordError(dataFile.Name, null, read.FirstError.Description));
+                    reads.Add(new TopLevelRead(dataFile.Name, null, null, new RecordError(dataFile.Name, null, read.FirstError.Description)));
                     continue;
                 }
 
-                foreach (var raw in read.Value)
+                reads.AddRange(read.Value.Select(raw => Assemble(dataFile, raw, tallies)));
+            }
+
+            foreach (var read in table.Repeats is RepeatStrategy.Accumulate ? reads : OnceCheck.Apply(table.Table, reads))
+            {
+                if (read.Record is not null)
                 {
-                    var record = Assemble(dataFile, raw, errors, tallies);
-                    if (record is not null)
-                    {
-                        records.Add(record);
-                    }
+                    records.Add(read.Record);
+                }
+                else
+                {
+                    errors.Add(read.Error!);
                 }
             }
         }
@@ -81,7 +88,13 @@ public static class Extractor
         var foundNothing = schema.Tables
             .Where(table => tablesRead.ContainsKey(table.Name))
             .SelectMany(table => FoundNothing(tablesRead[table.Name], tallies));
-        return new ExtractionResult(plan.Value.Source, file.Sha256, records, errors, new GapList(plan.Value.Undecided, [.. foundNothing]));
+        return new ExtractionResult(
+            plan.Value.Source,
+            file.Sha256,
+            records,
+            errors,
+            new GapList(plan.Value.Undecided, [.. foundNothing]),
+            plan.Value.Tables.ToDictionary(table => table.Table.Name, table => table.Repeats ?? RepeatStrategy.Once, StringComparer.Ordinal));
     }
 
     private static IEnumerable<TablePlan> WithChildren(IEnumerable<TablePlan> tables) =>
@@ -102,24 +115,40 @@ public static class Extractor
     /// <summary>
     /// Decodes a top-level record and every record read under it. A value that does not decode fails the
     /// whole top-level record: it is reported once, naming every column that failed, and none of its
-    /// values - nor any of the records under it - is returned.
+    /// values - nor any of the records under it - is returned. Its key is kept either way, so a copy that
+    /// failed still counts as a copy (<see cref="OnceCheck"/>).
     /// </summary>
-    private static ExtractedRecord? Assemble(DataFile dataFile, RawRecord raw, List<RecordError> errors, Dictionary<string, ColumnTally> tallies)
+    private static TopLevelRead Assemble(DataFile dataFile, RawRecord raw, Dictionary<string, ColumnTally> tallies)
     {
         var failures = new List<(string Column, string Reason)>();
         var record = Decode(dataFile, raw, null, failures, tallies);
+        var key = Key(raw.Table.Table, record.Values, failures);
 
-        switch (failures)
+        return failures switch
         {
-            case []:
-                return record;
-            case [var (column, reason)]:
-                errors.Add(new RecordError(dataFile.Name, column, reason));
-                return null;
-            default:
-                errors.Add(new RecordError(dataFile.Name, null, string.Join("; ", failures.Select(failure => $"{failure.Column}: {failure.Reason}"))));
-                return null;
+            [] => new TopLevelRead(dataFile.Name, key, record, null),
+            [var (column, reason)] => new TopLevelRead(dataFile.Name, key, null, new RecordError(dataFile.Name, column, reason)),
+            _ => new TopLevelRead(
+                dataFile.Name,
+                key,
+                null,
+                new RecordError(dataFile.Name, null, string.Join("; ", failures.Select(failure => $"{failure.Column}: {failure.Reason}")))),
+        };
+    }
+
+    /// <summary>
+    /// A top-level record's primary key values; null when the table has none, or a column of it is empty or
+    /// failed to decode (a top-level record's failures name its columns bare).
+    /// </summary>
+    private static List<object>? Key(SchemaTable table, IReadOnlyDictionary<string, object?> values, List<(string Column, string Reason)> failures)
+    {
+        if (table.PrimaryKey.Count == 0 || table.PrimaryKey.Any(column => failures.Any(failure => failure.Column == column)))
+        {
+            return null;
         }
+
+        var key = table.PrimaryKey.Select(column => values[column]).ToList();
+        return key.Any(IsEmpty) ? null : [.. key.OfType<object>()];
     }
 
     /// <summary>

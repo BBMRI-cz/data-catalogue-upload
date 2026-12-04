@@ -12,6 +12,7 @@
   "tables": {
     "patient": {
       "record": { "input": "exports", "path": "/bbm:patient" },
+      "repeats": "accumulate",
       "columns": {
         "patient_id": {
           "decision": "mapped",

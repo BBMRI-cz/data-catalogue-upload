@@ -17,6 +17,8 @@ far it covers:
   per column.
 - [Child tables and parent keys](#child-tables-and-parent-keys) - how a table is read under its parent's
   records, and how the engine fills the keys that tie them.
+- [Repeats](#repeats) - how a record that recurs across data files is read, `once` or `accumulate`; how
+  biobank_api folds a patient's weekly exports; and the consent rule it applies either way.
 - [Load checks](#load-checks) - what a file must pass, against its own JSON Schema and the target
   schema, before any data file is opened.
 - [The `xml` reader](#the-xml-reader) - records and values as XPaths.
@@ -30,9 +32,9 @@ far it covers:
 - [MMCI's extraction file](#mmcis-extraction-file) - the hand-written file for MMCI's weekly exports.
 
 The engine reads a top-level table and the child tables under it - for biobank_api, the patient with
-their samples and specimens. Patients repeating across data files and the parity run come with the
-tickets that build them (#136, #139). Until then biobank_api reads its exports with the XML reader unless
-`BIOBANK_SOURCE` says otherwise, and production keeps the default.
+their samples and specimens - and a patient recurring across MMCI's weekly exports is folded as the XML
+reader folds it ([Repeats](#repeats)). The parity run comes with #139; until then biobank_api reads its
+exports with the XML reader unless `BIOBANK_SOURCE` says otherwise, and production keeps the default.
 
 ## The engine
 
@@ -63,7 +65,7 @@ and the target schema parser:
 | `ExtractionFile` | A loaded extraction file: its text and the sha256 of its bytes, built only by `ExtractionFile.FromBytes`, so the hash always belongs to the text. |
 | `IExtractionFileProvider` | **The file port**: where an API gets the extraction file, loaded once per ingest. `Load()` returns the file or why it cannot be had. |
 | `ExtractionFileOnDisk` | The port's stand-in until the approval tool exists: the file at a path on disk. |
-| `ExtractionResult`, `ExtractedRecord`, `RecordError`, `GapList`, `EmptyColumn` | What `Extract` returns. |
+| `ExtractionResult`, `ExtractedRecord`, `RecordError`, `GapList`, `EmptyColumn`, `RepeatStrategy` | What `Extract` returns. |
 | `TargetSchema` (`Parse`), `SchemaTable`, `SchemaField`, `SchemaForeignKey`, `FieldType` | The target schema and its parser. |
 
 Everything else - the extraction file parser, the readers, decoding - is `internal`, and
@@ -278,7 +280,7 @@ per source, and the same files always give the same records. It is JSON:
   XPath in the input's data files; for a [child table](#child-tables-and-parent-keys), `path` alone, an
   XPath relative to each record of its parent. Each element it matches is one record.
 - `repeats` - how a top-level record that recurs across data files is read: `once` (the default) or
-  `accumulate`. The load checks hold it to those two values; the engine acts on it with #136.
+  `accumulate` ([Repeats](#repeats)). Only a top-level table takes it.
 - `columns` - a **line** per column.
 
 ### Lines
@@ -321,6 +323,65 @@ A child table is refused when the file does not map its parent table (or that ta
 and when the target schema gives it foreign keys to more than one other table: a record is read under
 one parent.
 
+## Repeats
+
+A source may list one record in several data files: MMCI writes every patient into every weekly export.
+A top-level table's `repeats` says how the engine reads such a record. Records are told apart by the
+table's **primary key** in the target schema - `patient_id` for biobank-api's `patient`:
+
+| `repeats` | What the engine returns |
+|-----------|-------------------------|
+| `once` (the default) | Each key at most once. A key read from more than one record - in several data files, or twice in one - is **one error**, and **none of its copies** is returned: the engine never guesses which copy is right. |
+| `accumulate` | Every record, copies included, in file order, for the API to fold. |
+
+- **The `once` error** is a `RecordError` against the data file of the key's first copy, in that copy's
+  place among the errors. A one-column key is its `Column`, and the reason gives its value and the data
+  files its copies came from: `person_id`, `'P1' appears in 2 records (a.xml, b.xml), and person repeats
+  once, so none of them is read`. A key of several columns has no `Column`, and the reason names each:
+  `key ward 'A', day '2024-05-01' appears in 2 records (...)`.
+- **A copy that failed still counts.** A record with a value that does not decode is still a copy of its
+  key, so its own error gives way to the one for the key.
+- **A record without a key is never a copy.** One whose key is empty, or does not decode, stands alone,
+  and so does every record of a table without a primary key: there is nothing to group them on.
+- **Only a top-level table repeats.** A child record recurs with the record it is read under; a child table
+  that declares `repeats` is refused when the file loads.
+
+The result's `Repeats` says how each top-level table repeats - `RepeatStrategy.Once` or
+`RepeatStrategy.Accumulate`, `Once` where the file declares nothing - so the API knows whether it has
+copies to fold. The engine folds nothing itself: what a fold keeps is the API's to say.
+
+### biobank_api: the fold and the consent rule
+
+`ExtractionPatientSource` binds the `patient` records by the strategy the result gives for `patient`:
+
+- **`accumulate`**, MMCI's. Each record is one export's copy of a patient, which `PatientRecordBinder` binds
+  exactly as `XmlPatientReader` binds a file. A patient's copies are then folded by `PatientExportHistory`,
+  the same export history the XML reader folds with, unchanged:
+  - the header (consent, sex, birth date and the patient's accession numbers) comes from the newest file;
+  - samples are gathered per sample type + sample id, the newest listing of a sample replacing all its
+    older rows;
+  - specimens are gathered per sample id;
+  - a newest `consent="false"` clears all clinical data;
+  - patients come out in the order they were first seen.
+
+  A copy that fails to bind is reported against its data file and left out of the fold, so the patient
+  keeps the header of their last copy that bound, as under the XML reader.
+- **`once`**. Each record is a whole patient, read from one export and bound on its own.
+
+**The consent rule.** A finished patient whose consent is false keeps no samples, specimens or accession
+numbers, under either strategy, so a withdrawn consent reaches the uploader however the source was read.
+Under `accumulate` the export history applies it to the folded patient. Under `once` the binder applies it
+before the final `PatientAggregate.Create(...)`, and does not bind the patient's samples and specimens at
+all, so nothing the domain would refuse in them can keep the patient from being withdrawn. Only a value
+the engine cannot decode still fails a withdrawn patient's record, as it fails any: the engine knows
+nothing of consent.
+
+One behaviour of today's reader is kept for parity. Each export is bound on its own before the fold, so a
+**newest file with `consent="false"` that still lists samples fails as a record** - the domain refuses a
+patient without consent who carries clinical data - instead of withdrawing the patient, who keeps their
+older files' header and samples. The parity run over the real archive (#139) will show whether MMCI ever
+writes such a file.
+
 ## Load checks
 
 A broken extraction file is caught when it loads, before any data file is opened: `Extract` returns an
@@ -362,7 +423,7 @@ Then what the file **says**, against the API's target schema, together with what
 | Required columns | A column the target schema marks `required` has no line, or a `no_source` one, in a table the file maps. A table the file does not map is not checked. |
 | Parent keys | A child table's parent key - a column of its foreign key to its parent, such as a sample's `patient_id` - has a line of any kind. The engine fills it from the parent record ([Child tables and parent keys](#child-tables-and-parent-keys)). |
 | Hints that fit | A `null_values` entry the line would otherwise read as a value of its column, through its `match` and the column's type: `false` on a `boolean`, `0` on an `integer`, `2020-01-01` on a `date`, `Male` on a `string` whose categories list `male`. A placeholder must be something the column cannot hold, or it would empty a real value. A plain `string` or a `list` holds any text, so its null values are left to the reviewer. |
-| Child tables | A child table whose `record` names an input; whose parent table the file does not map, or does not read; or with foreign keys to more than one other table. |
+| Child tables | A child table whose `record` names an input, or that declares `repeats` (it recurs with its parent); whose parent table the file does not map, or does not read; or with foreign keys to more than one other table. |
 | Reader | A `reader` or `order` the engine does not have; a `files` glob it cannot use; a namespace XML reserves (the `xml` and `xmlns` prefixes, and their namespaces); a top-level table whose `record` names no input or one the file does not declare. |
 | Selectors and patterns | A `select` or `record.path` that does not compile as an XPath, or uses a prefix its input does not declare; a `match` that is not a regular expression. |
 
@@ -427,15 +488,17 @@ failure names the data file, the column and why: `'M' is not one of male, female
   `no_source` one, is null - or an empty list; a child's parent keys hold its parent's values. Typed
   getters (`GetString`, `GetInteger`, `GetBoolean`, `GetDate`, `GetDateTime`, `GetList`) read a value
   back.
-- **`Errors`** - one `RecordError` per top-level record that failed: the `DataFile`, the `Column` whose
-  value failed, and the `Reason`. A child record's column is named with its table
-  (`tissue_sample.cut_time`), the top-level record's without (`sex`). `Column` is null when the failure is
-  not one column's - a file that is not XML, or several columns failing at once, whose reason then names
-  each (`sex: ...; tissue_sample.cut_time: ...`).
+- **`Errors`** - one `RecordError` per top-level record that failed, and one per key a `once` table read
+  more than once ([Repeats](#repeats)): the `DataFile`, the `Column` whose value failed, and the `Reason`.
+  A child record's column is named with its table (`tissue_sample.cut_time`), the top-level record's
+  without (`sex`). `Column` is null when the failure is not one column's - a file that is not XML, or
+  several columns failing at once, whose reason then names each (`sex: ...; tissue_sample.cut_time: ...`).
 - **`Source`** and **`FileHash`** - the extraction file's `source` and the sha256 of its bytes.
 - **`Gaps`** - the [gap list](#the-gap-list): `Undecided`, the target schema's columns the file has no
   line for, and `FoundNothing`, an `EmptyColumn` (`Column`, `Records`, `Empty`) for each mapped line that
   found no value in any record of its table.
+- **`Repeats`** - how each top-level table repeats, `RepeatStrategy.Once` or `RepeatStrategy.Accumulate`
+  ([Repeats](#repeats)), so the API knows whether `Records` holds copies to fold.
 
 It returns an **error** instead - and nothing has been read - only when the extraction cannot run at all:
 an extraction file that cannot be had or used, or data files that are not there, which is what the XML
@@ -446,7 +509,7 @@ reader treats as a failed ingest (a missing export directory, no exports in it):
 | `ExtractionFile.Missing` | The file port's stand-in: no file at the configured path. |
 | `ExtractionFile.Unreadable` | The file port's stand-in: the file is there but cannot be read. |
 | `ExtractionFile.InvalidJson` | Text that is not JSON, or an object that repeats a property. |
-| `ExtractionFile.Invalid` | Anything that does not fit [the JSON Schema](#the-json-schema), reported as `<path> does not fit the extraction file's JSON Schema: <reason>`; a `files` glob the engine cannot use; a namespace XML reserves; a top-level table's `record` naming no input, or one the file does not declare; a child table's `record` naming an input at all; or a child table whose parent table the file does not map, or that is not read itself. |
+| `ExtractionFile.Invalid` | Anything that does not fit [the JSON Schema](#the-json-schema), reported as `<path> does not fit the extraction file's JSON Schema: <reason>`; a `files` glob the engine cannot use; a namespace XML reserves; a top-level table's `record` naming no input, or one the file does not declare; a child table's `record` naming an input at all, or a child table declaring `repeats`; or a child table whose parent table the file does not map, or that is not read itself. |
 | `ExtractionFile.SchemaVersion` | A `schema` other than the API's own `name@version`. |
 | `ExtractionFile.UnknownTable`, `ExtractionFile.UnknownColumn` | A table or column the target schema does not have. |
 | `ExtractionFile.RequiredColumnNotMapped` | A required column without a `mapped` line. |
@@ -492,7 +555,9 @@ Under `extraction`, `ExtractionPatientSource` is registered behind the unchanged
    `diagnostic_specimen` through `DiagnosticSpecimen.Create(...)`, then the patient through
    `PatientAggregate.Create(...)` - with the arguments, and in the order, `XmlPatientReader` uses. Every
    refused sample or specimen is kept and the patient fails naming each, so a patient the domain refuses
-   fails with the XML reader's reasons (`freeze_time cannot precede cut_time`).
+   fails with the XML reader's reasons (`freeze_time cannot precede cut_time`). Under `accumulate` it
+   then folds each patient's copies with the export history, and under either strategy a patient without
+   consent keeps no clinical data ([biobank_api: the fold and the consent rule](#biobank_api-the-fold-and-the-consent-rule)).
 4. **Reports each failure** as an `ExportParseError` whose `source` is `extraction:<export path>`, whose
    `reference` is the data file - as the XML reader reports one - and whose `reason` is
    `column: reason` when one column failed (`sex: 'X' is not one of male, female`,
@@ -501,9 +566,8 @@ Under `extraction`, `ExtractionPatientSource` is registered behind the unchanged
    `source` and the [gap list](#the-gap-list) - which the ingest writes to its run log as it finishes. The
    XML reader leaves it null.
 
-**A patient who recurs in several weekly files is read once per file** so far, rather than folded with
-the export history (#136). That is why `xml` stays the default; switching is a later issue, gated on the
-parity run (#139).
+`xml` stays the default until the parity run (#139) has compared both readers over MMCI's real archive;
+switching is a later issue, gated on it.
 
 ## The gap list
 
@@ -611,6 +675,9 @@ The child tables, each read relative to its `<patient>`:
 | `genome_sample` | `bbm:LTS/bbm:genome` | The same attributes, the same counts and accession numbers, and `materialType`, `takingDate` and `retrieved`. |
 | `diagnostic_specimen` | `.//bbm:diagnosisMaterial` | The `sampleId`, `number` (`specimen_number`) and `year` attributes, and `materialType`, `diagnosis`, `takingDate` and `retrieved`. `<diagnosisMaterial>` sits under `<STS>` and occasionally under `<LTS>`, so it is found anywhere under the patient, as the XML reader finds it. |
 
+- **`patient` declares `"repeats": "accumulate"`**: every weekly export lists the patient again, with only
+  the last ~60 days of samples and specimens, so biobank_api folds the copies with the export history
+  ([Repeats](#repeats)).
 - **`biopsy` and `predictive_number` carry `"null_values": ["-"]`**: MMCI writes `-` for "no biopsy" and
   "no predictive number", which the XML reader has always read as empty.
 - **No child table has a line for `patient_id`**: the engine fills it from the patient
@@ -621,7 +688,10 @@ The child tables, each read relative to its `<patient>`:
 `ExtractionPatientSourceTests` runs it over the recorded test exports and checks that every patient - its
 header, samples and specimens - is the one the XML reader gives, that each spelling of a birth month reads
 as the XML reader reads it, and that a malformed export, a patient the domain refuses and a sample the
-domain refuses are reported against the same file with the same reason.
+domain refuses are reported against the same file with the same reason. Over one patient's successive
+exports it checks that aged-out samples are kept and the header comes from the newest file, that the fold
+matches the XML reader's, and that a patient without consent keeps no clinical data - under `accumulate`,
+and under `once` with the file's `repeats` switched, which also refuses a patient id read twice.
 
 One difference is known: a data file in which `/bbm:patient` matches nothing - a renamed root element or
 namespace - gives no record and no error, where the XML reader would still read the root's attributes. The

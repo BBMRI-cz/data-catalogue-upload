@@ -240,6 +240,146 @@ public sealed class ExtractionPatientSourceTests
     }
 
     [Fact]
+    public void KeepsSamplesThatAgeOutOfAPatientsLaterFilesAndTakesTheHeaderFromTheNewest()
+    {
+        // Each weekly export lists only the last ~60 days: the newer file no longer names the serum.
+        using var exports = new ExportDirectory()
+            .With("BBM230301230001-000001.XML", Patient("900001", sex: "male", year: "1960", children:
+                Accessions("A1") + Lts(Serum("BBMs:2023:900:K", "-", "2023/9001")) + Sts(Specimen("&:2023:9001"))))
+            .With("BBM230601230001-000001.XML", Patient("900001", sex: "female", year: "1961", children:
+                Accessions("A1", "A2") + "<LTS/>" + Sts(Specimen("&:2023:9002"))));
+
+        var result = Parse(exports);
+
+        var patient = Assert.Single(result.Patients);
+        Assert.Equal(Sex.Female, patient.Sex);
+        Assert.Equal(1961, patient.BirthYear);
+        Assert.Equal(["A1", "A2"], patient.AccessionNumbers);
+        Assert.Equal("2023/9001", Assert.Single(patient.Samples).PredictiveNumber);
+        Assert.Equal(["&:2023:9001", "&:2023:9002"], patient.DiagnosticSpecimens.Select(specimen => specimen.Id.Value));
+        Assert.Empty(result.Errors);
+    }
+
+    [Fact]
+    public void APatientWhoseNewestExportWithdrawsConsentKeepsNoClinicalData()
+    {
+        using var exports = new ExportDirectory()
+            .With("BBM230301230001-000001.XML", Patient("900001", children:
+                Accessions("A1") + Lts(Serum("BBMs:2023:900:K", "-", "2023/9001")) + Sts(Specimen("&:2023:9001"))))
+            .With("BBM230601230001-000001.XML", Patient("900001", consent: "false"));
+
+        var result = Parse(exports);
+
+        var patient = Assert.Single(result.Patients);
+        Assert.False(patient.Consent);
+        Assert.Empty(patient.AccessionNumbers);
+        Assert.Empty(patient.Samples);
+        Assert.Empty(patient.DiagnosticSpecimens);
+        Assert.Empty(result.Errors);
+    }
+
+    [Fact]
+    public void AnExportThatWithdrawsConsentButStillListsSamplesFailsAsTodaysXmlReaderFailsIt()
+    {
+        // Each file is bound on its own before the fold, as the XML reader binds it: this one fails as a
+        // record instead of withdrawing the patient, and the fold keeps the older file. The parity run
+        // over the real archive (#139) will show whether MMCI ever writes such a file.
+        using var exports = new ExportDirectory()
+            .With("BBM230301230001-000001.XML", Patient("900001", children: Lts(Serum("BBMs:2023:900:K", "-", "2023/9001"))))
+            .With("BBM230601230001-000001.XML", Patient("900001", consent: "false", children: Lts(Serum("BBMs:2023:900:K", "-", "2023/9001"))));
+
+        var expected = new XmlExportParser(exports.Path).ParsePatients().Value;
+        var actual = Parse(exports);
+
+        var patient = Assert.Single(actual.Patients);
+        Assert.True(patient.Consent);
+        Assert.Single(patient.Samples);
+        var error = Assert.Single(actual.Errors);
+        Assert.Equal("BBM230601230001-000001.XML", error.Reference);
+        Assert.Equal("a patient without consent must not carry clinical data", error.Reason);
+        Assert.Equal(expected.Patients.Select(Describe), actual.Patients.Select(Describe));
+        Assert.Equal(expected.Errors.Select(error => (error.Reference, error.Reason)), actual.Errors.Select(error => (error.Reference, error.Reason)));
+    }
+
+    [Fact]
+    public void FoldsEachPatientsExportsAsTodaysXmlReaderFoldsThem()
+    {
+        using var exports = new ExportDirectory()
+            .With("BBM230301230001-000001.XML", Patient("900002", children: Lts(Serum("BBMs:2023:900:K", "-", "-"))))
+            .With("BBM230301230001-000002.XML", Patient("900001", children: Accessions("A1") + Lts(Serum("BBMs:2023:901:K", "-", "2023/9001"))))
+            // A sample's biopsy is filled in later, one row per biopsy: the newer rows replace the older one.
+            .With("BBM230308230001-000001.XML", Patient("900002", children: Lts(
+                Serum("BBMs:2023:900:K", "2023/90-1", "2023/9001") + Serum("BBMs:2023:900:K", "2023/90-2", "2023/9001"))))
+            .With("BBM230308230001-000002.XML", Patient("900003"))
+            // A newer file the domain refuses is reported and left out: the patient keeps their last good header.
+            .With("BBM230601230001-000001.XML", Patient("900002", year: "1697"));
+
+        var expected = new XmlExportParser(exports.Path).ParsePatients().Value;
+        var actual = Parse(exports);
+
+        // In the order the patients were first seen.
+        Assert.Equal(["900002", "900001", "900003"], actual.Patients.Select(patient => patient.Id.Value));
+        Assert.Equal(["2023/90-1", "2023/90-2"], actual.Patients[0].Samples.Select(sample => sample.Biopsy));
+        Assert.Equal(1960, actual.Patients[0].BirthYear);
+        Assert.Equal("BBM230601230001-000001.XML", Assert.Single(actual.Errors).Reference);
+        Assert.Equal(expected.Patients.Select(Describe), actual.Patients.Select(Describe));
+        Assert.Equal(expected.Errors.Select(error => (error.Reference, error.Reason)), actual.Errors.Select(error => (error.Reference, error.Reason)));
+    }
+
+    [Fact]
+    public void ReadingPatientsOnceRefusesAPatientIdThatRecursAcrossExports()
+    {
+        using var exports = new ExportDirectory()
+            .With("BBM230301230001-000001.XML", Patient("900001"))
+            .With("BBM230301230001-000002.XML", Patient("900002"))
+            .With("BBM230601230001-000001.XML", Patient("900001"));
+
+        var result = ParseOnce(exports);
+
+        Assert.Equal("900002", Assert.Single(result.Patients).Id.Value);
+        var error = Assert.Single(result.Errors);
+        Assert.Equal("BBM230301230001-000001.XML", error.Reference);
+        Assert.Equal(
+            "patient_id: '900001' appears in 2 records (BBM230301230001-000001.XML, BBM230601230001-000001.XML), and patient repeats once, so none of them is read",
+            error.Reason);
+    }
+
+    [Fact]
+    public void ReadingPatientsOnceAPatientWithoutConsentKeepsNoClinicalData()
+    {
+        using var exports = new ExportDirectory().With("BBM230301230001-000001.XML", Patient("900001", consent: "false", children:
+            Accessions("A1") + Lts(Serum("BBMs:2023:900:K", "-", "2023/9001")) + Sts(Specimen("&:2023:9001"))));
+
+        var result = ParseOnce(exports);
+
+        var patient = Assert.Single(result.Patients);
+        Assert.False(patient.Consent);
+        Assert.Equal(Sex.Female, patient.Sex);
+        Assert.Empty(patient.AccessionNumbers);
+        Assert.Empty(patient.Samples);
+        Assert.Empty(patient.DiagnosticSpecimens);
+        Assert.Empty(result.Errors);
+    }
+
+    [Fact]
+    public void ReadingPatientsOnceASampleTheDomainWouldRefuseCannotKeepAPatientWithoutConsentFromBeingWithdrawn()
+    {
+        // The patient fails, and is not saved, only if one of their values does not decode: the engine knows
+        // nothing of consent. Their clinical data is never bound, so nothing the domain refuses in it counts.
+        using var exports = new ExportDirectory().With("BBM230301230001-000001.XML", Patient("900001", consent: "false", children: """
+            <LTS><tissue sampleId="BBM:2023:1:1" number="1" year="2023"><materialType>1</materialType>
+              <cutTime>2023-03-24T11:20:00</cutTime><freezeTime>2023-03-24T11:15:00</freezeTime></tissue></LTS>
+            """));
+
+        var result = ParseOnce(exports);
+
+        var patient = Assert.Single(result.Patients);
+        Assert.False(patient.Consent);
+        Assert.Empty(patient.Samples);
+        Assert.Empty(result.Errors);
+    }
+
+    [Fact]
     public void ReportsTheExtractionFileItRanAndTheGapsItLeft()
     {
         using var exports = new ExportDirectory().WithRecorded("02_sts_only.xml");
@@ -304,6 +444,15 @@ public sealed class ExtractionPatientSourceTests
         return result.Value;
     }
 
+    /// <summary>Reads <paramref name="exports"/> with MMCI's extraction file, its patients read <c>once</c>.</summary>
+    private static ExportParseResult ParseOnce(ExportDirectory exports)
+    {
+        using var extractionFiles = new ExportDirectory().With("mmci-once.json", ExportDirectory.MmciExtractionFileReadingPatientsOnce());
+        var result = Source(Path.Join(extractionFiles.Path, "mmci-once.json"), exports.Path).ParsePatients();
+        Assert.False(result.IsError, result.IsError ? result.FirstError.Description : null);
+        return result.Value;
+    }
+
     private static ExtractionPatientSource Source(string extractionFile, string exportPath) =>
         new(new ExtractionFileOnDisk(extractionFile), BiobankExtractionSchema.LoadEmbedded().Schema, exportPath);
 
@@ -328,9 +477,36 @@ public sealed class ExtractionPatientSourceTests
 
     private static readonly JsonSerializerOptions DescribeOptions = new() { WriteIndented = true };
 
-    private static string Patient(string id, string sex = "female", string year = "1960", string month = "--05", string children = "") =>
+    private static string Patient(
+        string id,
+        string sex = "female",
+        string year = "1960",
+        string month = "--05",
+        string children = "",
+        string consent = "true") =>
         $"""
-        <patient biobank="MOU" consent="true" id="{id}" month="{month}" sex="{sex}" year="{year}"
+        <patient biobank="MOU" consent="{consent}" id="{id}" month="{month}" sex="{sex}" year="{year}"
           xmlns="http://www.bbmri.cz/schemas/biobank/data">{children}</patient>
+        """;
+
+    private static string Accessions(params string[] numbers) =>
+        $"<AccessionNumbers>{string.Concat(numbers.Select(number => $"<Number>{number}</Number>"))}</AccessionNumbers>";
+
+    private static string Lts(string samples) => $"<LTS>{samples}</LTS>";
+
+    private static string Sts(string specimens) => $"<STS>{specimens}</STS>";
+
+    private static string Serum(string sampleId, string biopsy, string predictiveNumber) =>
+        $"""
+        <serum biopsy="{biopsy}" number="900" predictive_number="{predictiveNumber}" sampleId="{sampleId}" year="2023">
+          <samplesNo>1</samplesNo><availableSamplesNo>1</availableSamplesNo><materialType>K</materialType>
+        </serum>
+        """;
+
+    private static string Specimen(string sampleId) =>
+        $"""
+        <diagnosisMaterial number="{sampleId[^4..]}" sampleId="{sampleId.Replace("&", "&amp;", StringComparison.Ordinal)}" year="2023">
+          <materialType>S</materialType>
+        </diagnosisMaterial>
         """;
 }

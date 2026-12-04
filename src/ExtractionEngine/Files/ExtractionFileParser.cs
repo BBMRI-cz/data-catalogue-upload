@@ -28,6 +28,8 @@ internal sealed class ExtractionFileParser
 
     private const string Mapped = "mapped";
 
+    private const string Accumulate = "accumulate";
+
     private static readonly JsonDocumentOptions DocumentOptions = new() { AllowDuplicateProperties = false };
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
@@ -235,6 +237,12 @@ internal sealed class ExtractionFileParser
             {
                 Invalid($"{path}.record", $"names input '{record.Input}'; a child table is read from its parent's records, so its record names only a path");
             }
+
+            // A child record recurs with its parent: the parent's repeats says how.
+            if (table.Document.Repeats is not null)
+            {
+                Invalid($"{path}.repeats", "is declared on a child table; only a top-level table repeats, as a child table is read under its parent's records");
+            }
         }
         else if (record.Input is null)
         {
@@ -276,9 +284,13 @@ internal sealed class ExtractionFileParser
             }
         }
 
+        // The JSON Schema holds `repeats` to its two values; the default is once.
+        RepeatStrategy? repeats = table.Parent is not null ? null
+            : table.Document.Repeats == Accumulate ? RepeatStrategy.Accumulate
+            : RepeatStrategy.Once;
         return input is null
             ? null
-            : new TablePlan(table.Table, input, record.Path, columns, table.ParentKeys, children);
+            : new TablePlan(table.Table, input, record.Path, columns, table.ParentKeys, children, repeats);
     }
 
     // A column the target schema requires cannot be left empty, so the file must say where its value is:
@@ -402,7 +414,7 @@ internal sealed class ExtractionFileParser
         _errors.Add(Error.Validation(code, $"{path} {reason}"));
 
     // The file as JSON, once its JSON Schema has held it to its shape: what the schema requires is never
-    // null. `about` and `repeats` are not read (yet).
+    // null. `about` is not read: it is for reviewers.
     private sealed record FileDocument(
         string Source,
         string Schema,
@@ -411,7 +423,7 @@ internal sealed class ExtractionFileParser
 
     private sealed record InputDocument(string Reader, string Files, string? Order, Dictionary<string, string>? Namespaces);
 
-    private sealed record TableDocument(RecordDocument Record, Dictionary<string, LineDocument> Columns);
+    private sealed record TableDocument(RecordDocument Record, string? Repeats, Dictionary<string, LineDocument> Columns);
 
     private sealed record RecordDocument(string? Input, string Path);
 
