@@ -542,8 +542,8 @@ BIOBANK_DATA_PATH=data/exports \
   dotnet run --project src/BiobankApi/BiobankApi.Web
 ```
 
-The training seeder composes biobank_api's `AddInfrastructure` without `AddExportSource`: it writes
-through the repositories and never ingests, so it needs no extraction file.
+`AddExportSource` is kept apart from `AddInfrastructure`, which registers the database, the repositories
+and the target schema: only an ingest needs an extraction file, so only the export source asks for one.
 
 Each ingest:
 

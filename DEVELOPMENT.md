@@ -140,7 +140,8 @@ the latest finished ingest that ran the extraction engine - see [`docs/extractio
 ## Tests
 
 - `*.UnitTests` - pure tests (domain services, planner, builders, handlers with fakes).
-- `*.IntegrationTests` - EF Core against in-memory SQLite via the `SqliteDatabase` helper; all three
+- `*.IntegrationTests` - EF Core against in-memory SQLite via the `SqliteDatabase` helper, with each
+  service's `MigrationTests` checking that its migrations match its model; all three
   hosts are exercised end-to-end with `WebApplicationFactory<Program>`, over a throwaway SQLite file
   (a run happens in the background while the test polls, which one in-memory connection cannot
   serve).
@@ -149,9 +150,6 @@ the latest finished ingest that ran the extraction engine - see [`docs/extractio
   extraction files and XML data files in a throwaway directory (every load check, against the extraction
   file's JSON Schema and the target schema; every decoding step and type, list and first-match selection,
   record errors, and the errors that stop a run).
-- `TrainingSeeder.IntegrationTests` - the training seeder against SQLite through both services' real
-  repositories: every record valid, the same rows for the same seed, a non-empty database left alone,
-  and the migrations in step with the model the seeder writes through.
 
 ```bash
 dotnet test DataCatalogueUpload.slnx                                  # everything
@@ -181,16 +179,6 @@ container names do not resolve between them. The uploader addresses the source A
 The Dockerfiles build with the repo root as their context (central package management +
 project references). All three are long-running services with `restart: unless-stopped`; each runs
 its own work on an in-process Quartz schedule.
-
-`compose.training.yml` is the odd one out: both source APIs over synthetic data from
-`tools/TrainingSeeder`, on in-memory databases, with no uploader and no schedule. It is the quickest
-way to have both APIs serving realistic data locally - `SEED_PATIENTS=500` keeps it small. See
-[`docs/training-dataset.md`](docs/training-dataset.md).
-
-```bash
-SEED_PATIENTS=500 docker compose -f compose.training.yml up --build   # :8001 + :8002
-docker compose -f compose.training.yml down                           # throws the data away
-```
 
 ## CI
 
