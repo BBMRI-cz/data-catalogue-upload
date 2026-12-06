@@ -15,7 +15,9 @@ namespace BiobankApi.Infrastructure;
 /// <summary>
 /// Composition of the biobank_api infrastructure layer: <see cref="AddInfrastructure"/> for the database,
 /// the repositories and the target schema, and <see cref="AddExportSource"/> for the reader an ingest runs.
-/// They are apart because only the host ingests: the training seeder composes the first alone.
+/// They are apart because only an ingest needs an extraction file: <see cref="AddExportSource"/> throws
+/// without one, while <see cref="AddInfrastructure"/> needs none, so the database and the repositories
+/// can be composed without what an ingest reads.
 /// </summary>
 public static class DependencyInjection
 {
