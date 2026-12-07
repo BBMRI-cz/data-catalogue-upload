@@ -7,8 +7,8 @@ namespace SequencingApi.IntegrationTests;
 
 /// <summary>
 /// An isolated in-memory SQLite database for one test. The connection stays open for the
-/// database's lifetime; EF Core's SQLite provider enables foreign keys (so ON DELETE CASCADE
-/// works), and it also honours the sequencing_file single-owner check constraint.
+/// database's lifetime; EF Core's SQLite provider enables foreign keys, so ON DELETE CASCADE
+/// works.
 /// </summary>
 internal sealed class SqliteDatabase : IDisposable
 {

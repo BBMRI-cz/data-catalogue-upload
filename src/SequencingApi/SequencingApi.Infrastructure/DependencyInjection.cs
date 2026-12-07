@@ -22,10 +22,11 @@ public static class DependencyInjection
 
         services.AddDbContext<SequencingDbContext>(db => db.UseNpgsql(options.ConnectionString));
 
-        // One repository per aggregate root, plus the cross-aggregate read model.
-        services.AddScoped<ISampleRepository, SqlSampleRepository>();
+        // One repository per aggregate root, plus the cross-aggregate read models.
         services.AddScoped<ISequencingRunRepository, SqlSequencingRunRepository>();
-        services.AddScoped<IPanelRepository, SqlPanelRepository>();
+        services.AddScoped<ILibraryRepository, SqlLibraryRepository>();
+        services.AddScoped<IPredictiveMappingRepository, SqlPredictiveMappingRepository>();
+        services.AddScoped<ISequencingReader, SqlSequencingReader>();
         services.AddScoped<ISequencingStatsReader, SqlSequencingStatsReader>();
 
         // What each ingest did, for GET /admin/ingest.
