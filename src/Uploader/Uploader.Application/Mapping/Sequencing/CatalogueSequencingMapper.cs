@@ -10,30 +10,26 @@ namespace Uploader.Application.Mapping;
 /// Maps the sequencing API's response straight onto the catalogue's FAIR Genomes rows -
 /// <c>SamplePreparation</c>, <c>Sequencing</c> and <c>Analysis</c> - and builds the
 /// <see cref="SequencingAggregate"/> the sync planner keeps them under. The source serves its own
-/// model (samples, runs, library preparation, panel, files and analyses), and this is where it becomes
-/// FAIR Genomes: one preparation per (sample, run) pair, each carrying its run and that run's analyses.
+/// model (samples, their run-samples, each run-sample's library and analysis), and this is where it
+/// becomes FAIR Genomes: one preparation per run-sample, each carrying its run and that run-sample's
+/// analysis.
 /// MammaPrint runs are left out; <c>source_class</c> and <c>experiment_name</c> are read only to
 /// recognise them.
 /// <para>
 /// The chain arrives pseudonymized already: its identifiers derive, via <see cref="SequencingMapping"/>,
-/// from the sequencing API's sample id, which is the run tree's <c>mmci_predictive_&lt;uuid&gt;</c> folder
-/// name. The one reference out of it - to the biobank's stored biospecimen - is derived from the owning
+/// from the sequencing API's <c>pseudonymized_predictive_number</c>, the run tree's
+/// <c>mmci_predictive_&lt;uuid&gt;</c> folder name. The one reference out of it - to the biobank's stored biospecimen - is derived from the owning
 /// sample's pseudonym via <see cref="BiobankMapping"/>, never copied, so it cannot drift from the key
 /// the sample payload published.
 /// </para>
 /// <para>
-/// <b>Served but deliberately dropped</b>, because FAIR Genomes has no field for them and the
-/// catalogue consumes none: the run-sample's <c>files</c> (the FASTQ reads — FAIR has no file
-/// inventory anywhere in the preparation -> sequencing -> analysis chain, and v2 removed even the
-/// data-location columns v1 had, so an analysis output survives only as its format in
-/// <see cref="AnalysisRecord.DataFormatsStored"/>), every panel field but <c>genes</c> (<c>panel_id</c>,
-/// <c>name</c>, <c>abbreviation</c>, <c>vendor</c>, <c>catalogue_code</c>, <c>target_regions_ref</c>),
-/// <c>sample_type</c>, <c>analysis_type</c>, <c>id_scheme</c>, <c>sample_index</c>,
-/// <c>instrument_model</c> (the folder the run was filed under; the model comes from <c>instrument_id</c>),
-/// <c>assay</c> (it names a kit or an index set, not a method), <c>workflow</c>, and the echoed root
-/// <c>predictive_number</c> (real, and already the aggregate's id). The run statistics FAIR does not name
-/// are not dropped — they are packed into <see cref="SequencingRecord.OtherQualityMetrics"/>, see
-/// <see cref="SequencingMapping"/>.
+/// <b>Served but deliberately dropped</b>: only the echoed root <c>predictive_number</c> (real, and
+/// already the aggregate's id). The source serves nothing else the catalogue does not consume. An
+/// analysis's outputs arrive as their roles only — FAIR Genomes has no file inventory anywhere in the
+/// preparation -> sequencing -> analysis chain, and v2 removed even the data-location columns v1 had,
+/// so an output survives only as its format in <see cref="AnalysisRecord.DataFormatsStored"/>. The run
+/// statistics FAIR does not name are packed into <see cref="SequencingRecord.OtherQualityMetrics"/>,
+/// see <see cref="SequencingMapping"/>.
 /// </para>
 /// <para>
 /// <b>FAIR fields left null</b> for want of a source: <c>ObservedInsertSize</c>,
@@ -42,7 +38,7 @@ namespace Uploader.Application.Mapping;
 /// <para>
 /// <b>Ontology columns</b> go to the run's <see cref="TermResolver"/> exactly as the source served
 /// them, before the payload is fingerprinted: the kit names, each gene symbol with its star, the
-/// platform, the instrument serial (not the served model), each analysis file's role and the
+/// platform, the instrument serial, each of the analysis's file roles and the
 /// pipeline's reference-genome alias, all with an empty <see cref="TermContext"/>. The star is the one
 /// thing read here, because it decides which gene list a symbol is placed in; taking it off is the
 /// mapping table's job. The sequencing method is computed rather than served
@@ -80,19 +76,19 @@ public static class CatalogueSequencingMapper
             SampleId = samplePseudonym,
             SamplePreparations =
             [
-                .. Pairs(dto).Select(pair => ToPreparation(pair.Sample, pair.Run, samplePseudonym, terms, misses)),
+                .. Pairs(dto).Select(pair => ToPreparation(pair.Sample, pair.RunSample, samplePseudonym, terms, misses)),
             ],
         };
 
     /// <summary>
-    /// Every (sample, run) pair the response holds, MammaPrint runs left out. Each pair is its own
+    /// Every run-sample the response holds, with its sample, MammaPrint runs left out. Each is its own
     /// preparation, so a resequenced sample loses nothing.
     /// </summary>
-    private static IEnumerable<(SequencingSampleDto Sample, SequencingRunDto Run)> Pairs(SequencingDto dto) =>
+    private static IEnumerable<(SequencingSampleDto Sample, RunSampleDto RunSample)> Pairs(SequencingDto dto) =>
         from sample in dto.Samples ?? []
-        from run in sample.Runs ?? []
-        where !IsMammaPrint(run)
-        select (sample, run);
+        from runSample in sample.RunSamples ?? []
+        where !IsMammaPrint(runSample)
+        select (sample, runSample);
 
     /// <summary>
     /// MammaPrint is a separate assay that never belonged in the catalogue; the previous uploader read
@@ -100,27 +96,28 @@ public static class CatalogueSequencingMapper
     /// run, so it is left out here: by the <c>mamma-print</c> subtype it is filed under, or by its
     /// <c>MP_</c> experiment name for the one filed under <c>complete-runs</c>.
     /// </summary>
-    private static bool IsMammaPrint(SequencingRunDto run) =>
-        string.Equals(run.SourceClass, "mamma-print", StringComparison.OrdinalIgnoreCase)
-        || run.ExperimentName?.StartsWith("MP_", StringComparison.OrdinalIgnoreCase) == true;
+    private static bool IsMammaPrint(RunSampleDto runSample) =>
+        string.Equals(runSample.SourceClass, "mamma-print", StringComparison.OrdinalIgnoreCase)
+        || runSample.ExperimentName?.StartsWith("MP_", StringComparison.OrdinalIgnoreCase) == true;
 
     private static SamplePreparationRecord ToPreparation(
         SequencingSampleDto sample,
-        SequencingRunDto run,
+        RunSampleDto runSample,
         string samplePseudonym,
         TermResolver terms,
         ICollection<UnmappedValue> misses)
     {
-        var preparationId = SequencingMapping.Identifier(SamplePrepModule, sample.SampleId, run.RunId);
-        var library = run.LibraryPreparation;
-        var (fullySequenced, partiallySequenced) = SplitGenes(library?.Panel?.Genes, terms, misses);
+        var preparationId = SequencingMapping.Identifier(
+            SamplePrepModule, sample.PseudonymizedPredictiveNumber, runSample.RunId);
+        var library = runSample.Library;
+        var (fullySequenced, partiallySequenced) = SplitGenes(library?.Genes, terms, misses);
 
         return new SamplePreparationRecord
         {
             SampleprepIdentifier = preparationId,
 
-            // The biobank's stored biospecimen, not the sequencing API's sample id: that one is the
-            // pseudonymized predictive number. v2 points a preparation at the biospecimen rather
+            // The biobank's stored biospecimen, not the sequencing API's pseudonymized predictive
+            // number. v2 points a preparation at the biospecimen rather
             // than the material, and the id is derived so it cannot drift from the row it names.
             BelongsToBiospecimen = BiobankMapping.BiospecimenIdentifier(samplePseudonym),
             InputAmount = library?.InputAmount,
@@ -135,7 +132,7 @@ public static class CatalogueSequencingMapper
             UmisPresent = library?.UmiPresent,
             IntendedInsertSize = library?.IntendedInsertSize,
             IntendedReadLength = library?.IntendedReadLength,
-            Sequencing = ToSequencingRecord(sample, run, preparationId, terms, misses),
+            Sequencing = ToSequencingRecord(sample, runSample, preparationId, terms, misses),
         };
     }
 
@@ -160,28 +157,26 @@ public static class CatalogueSequencingMapper
 
     private static SequencingRecord ToSequencingRecord(
         SequencingSampleDto sample,
-        SequencingRunDto run,
+        RunSampleDto runSample,
         string? preparationId,
         TermResolver terms,
         ICollection<UnmappedValue> misses)
     {
-        // Quality is computed per analysis, while FAIR states it on the sequencing. The first analysis
-        // that states a number wins; MMCI runs one analysis per run-sample, so this only arbitrates a
-        // case the contract allows and the source does not produce.
-        var quality = (run.Analyses ?? []).Select(analysis => analysis.Quality).FirstOrDefault(q => q is not null);
-        var sequencingId = SequencingMapping.SequencingIdentifier(sample.SampleId, run.RunId);
+        // Quality is computed by the analysis, while FAIR states it on the sequencing.
+        var quality = runSample.Analysis?.Quality;
+        var sequencingId = SequencingMapping.SequencingIdentifier(sample.PseudonymizedPredictiveNumber, runSample.RunId);
 
         return new SequencingRecord
         {
             SequencingIdentifier = sequencingId,
             BelongsToSamplePreparation = preparationId,
-            SequencingDate = run.RunDate,
-            SequencingPlatform = terms.Resolve(OntologyFields.SequencingPlatform, run.Platform, misses),
+            SequencingDate = runSample.RunDate,
+            SequencingPlatform = terms.Resolve(OntologyFields.SequencingPlatform, runSample.Platform, misses),
 
-            // The serial, not the served instrument_model: that is the folder the run was filed under
-            // (NextSeq), and only the serial's prefix tells the 500 from the 550.
+            // The model is resolved from the serial: the sequencing API serves no model, and only the
+            // serial's prefix tells a NextSeq 500 from a 550.
             SequencingInstrumentModel = terms.Resolve(
-                OntologyFields.SequencingInstrumentModel, run.InstrumentId, misses),
+                OntologyFields.SequencingInstrumentModel, runSample.InstrumentId, misses),
             SequencingMethod = terms.Resolve(
                 OntologyFields.SequencingMethod, SequencingMapping.SequencingMethod, misses),
 
@@ -191,42 +186,40 @@ public static class CatalogueSequencingMapper
             MedianReadDepth = quality?.MedianReadDepth is { } depth ? (int)Math.Round(depth) : null,
             ObservedReadLength = quality?.ObservedReadLength,
             ObservedInsertSize = null,
-            PercentageQ30 = run.PercentageQ30,
+            PercentageQ30 = runSample.PercentageQ30,
             PercentageTr20 = null,
             OtherQualityMetrics = SequencingMapping.OtherQualityMetrics(
-                run.ClusterCountPassingFilter,
-                run.PercentageClustersPassingFilter,
-                run.LaneCount,
-                run.FlowcellId,
-                run.ClusterDensity,
-                run.EstimatedYield,
-                run.CompletionStatus,
-                run.ErrorDescription),
-            Analyses = ToAnalyses(sample, run, sequencingId, terms, misses),
+                runSample.ClusterCountPassingFilter,
+                runSample.PercentageClustersPassingFilter,
+                runSample.LaneCount,
+                runSample.FlowcellId,
+                runSample.ClusterDensity,
+                runSample.EstimatedYield,
+                runSample.CompletionStatus,
+                runSample.ErrorDescription),
+            Analyses = ToAnalyses(sample, runSample, sequencingId, terms, misses),
         };
     }
 
+    /// <summary>
+    /// The run-sample's analysis as the sequencing row's analyses: none or one, since the source serves
+    /// at most one per run-sample. FAIR hangs a list of analyses off a sequencing.
+    /// </summary>
     private static List<AnalysisRecord> ToAnalyses(
         SequencingSampleDto sample,
-        SequencingRunDto run,
+        RunSampleDto runSample,
         string? sequencingId,
         TermResolver terms,
         ICollection<UnmappedValue> misses)
     {
-        var analyses = run.Analyses ?? [];
-        var baseId = SequencingMapping.Identifier(AnalysisModule, sample.SampleId, run.RunId);
+        if (runSample.Analysis is not { } analysis)
+        {
+            return [];
+        }
 
-        return
-        [
-            .. analyses.Select((analysis, index) => ToAnalysis(
-                analysis,
-                // A run-sample analysed more than once needs the extra analyses told apart; the first
-                // keeps the plain identifier so the common case reads as the previous uploader's.
-                index == 0 || baseId is null ? baseId : $"{baseId}_{index}",
-                sequencingId,
-                terms,
-                misses)),
-        ];
+        var analysisId = SequencingMapping.Identifier(
+            AnalysisModule, sample.PseudonymizedPredictiveNumber, runSample.RunId);
+        return [ToAnalysis(analysis, analysisId, sequencingId, terms, misses)];
     }
 
     private static AnalysisRecord ToAnalysis(
@@ -236,12 +229,9 @@ public static class CatalogueSequencingMapper
         TermResolver terms,
         ICollection<UnmappedValue> misses)
     {
-        var files = dto.Files ?? [];
-
-        // The role says what a file is for and is a closed set; the source's own `format` is free
-        // text. Only the role can be turned into an ontology term reliably, so it is what the
-        // format list is built from - several roles collapse onto one format.
-        var formats = terms.ResolveAll(OntologyFields.DataFormatsStored, files.Select(file => file.Role), misses);
+        // The role says what a file is for and is a closed set, so it can be turned into an ontology
+        // term reliably; several roles collapse onto one format.
+        var formats = terms.ResolveAll(OntologyFields.DataFormatsStored, dto.FileRoles ?? [], misses);
 
         return new AnalysisRecord
         {

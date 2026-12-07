@@ -140,22 +140,18 @@ public sealed class CataloguePayloadLeakTests : IDisposable
         [
             new SequencingSampleDto
             {
-                SampleId = "mmci_predictive_2f1c",
-                IdScheme = "mmci_predictive",
-                Runs =
+                PseudonymizedPredictiveNumber = "mmci_predictive_2f1c",
+                RunSamples =
                 [
-                    new SequencingRunDto
+                    new RunSampleDto
                     {
                         RunId = "RUN1",
                         Platform = "Illumina",
-                        Analyses =
-                        [
-                            new AnalysisDto
-                            {
-                                PipelineName = "NextGENe",
-                                Files = [new SequencingFileDto { Role = "vcf", Path = "/mmci_predictive_2f1c.vcf" }],
-                            },
-                        ],
+                        Analysis = new AnalysisDto
+                        {
+                            PipelineName = "NextGENe",
+                            FileRoles = ["vcf"],
+                        },
                     },
                 ],
             },

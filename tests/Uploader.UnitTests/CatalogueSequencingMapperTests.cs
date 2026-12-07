@@ -98,7 +98,7 @@ public sealed class CatalogueSequencingMapperTests
     }
 
     [Fact]
-    public void StarredPanelGenesAreFullySequencedAndTheRestPartially()
+    public void StarredLibraryGenesAreFullySequencedAndTheRestPartially()
     {
         var prep = PreparationWithGenes("BRCA1*", "TP53", "ALK*");
 
@@ -119,9 +119,9 @@ public sealed class CatalogueSequencingMapperTests
         var misses = new List<UnmappedValue>();
         var run = Run("R1") with
         {
-            LibraryPreparation = new LibraryPreparationDto
+            Library = new LibraryDto
             {
-                Panel = new PanelDto { Genes = ["BRCA1*", "NOTAGENE1*", "TP53", "NOTAGENE2"] },
+                Genes = ["BRCA1*", "NOTAGENE1*", "TP53", "NOTAGENE2"],
             },
         };
 
@@ -159,9 +159,9 @@ public sealed class CatalogueSequencingMapperTests
     {
         var run = Run("R1") with
         {
-            LibraryPreparation = new LibraryPreparationDto
+            Library = new LibraryDto
             {
-                Panel = new PanelDto { PanelId = "panel-1", Name = "TSO", Genes = genes },
+                Genes = genes,
             },
         };
 
@@ -176,27 +176,24 @@ public sealed class CatalogueSequencingMapperTests
     public void MedianReadDepthIsRounded(double? served, int? expected)
     {
         var quality = served is null ? null : new QualityMetricsDto { MedianReadDepth = served };
-        var run = Run("R1") with { Analyses = [new AnalysisDto { PipelineName = "NextGENe", Quality = quality }] };
+        var run = Run("R1") with { Analysis = new AnalysisDto { PipelineName = "NextGENe", Quality = quality } };
 
         var prep = Assert.Single(Map(new SequencingDto { Samples = [Sample("p0001", run)] }).SamplePreparations);
 
         Assert.Equal(expected, prep.Sequencing!.MedianReadDepth);
     }
 
+    /// <summary>The pipeline computes the quality, while FAIR states it on the sequencing.</summary>
     [Fact]
-    public void QualityComesFromTheFirstAnalysisThatStatesIt()
+    public void QualityComesFromTheRunSamplesAnalysis()
     {
         var run = Run("R1") with
         {
-            Analyses =
-            [
-                new AnalysisDto { PipelineName = "first", Quality = null },
-                new AnalysisDto
-                {
-                    PipelineName = "second",
-                    Quality = new QualityMetricsDto { MedianReadDepth = 120.0, ObservedReadLength = 151 },
-                },
-            ],
+            Analysis = new AnalysisDto
+            {
+                PipelineName = "NextGENe",
+                Quality = new QualityMetricsDto { MedianReadDepth = 120.0, ObservedReadLength = 151 },
+            },
         };
 
         var sequencing = Assert.Single(Map(new SequencingDto { Samples = [Sample("p0001", run)] }).SamplePreparations)
@@ -206,59 +203,41 @@ public sealed class CatalogueSequencingMapperTests
         Assert.Equal(151, sequencing.ObservedReadLength);
     }
 
+    /// <summary>
+    /// The source serves at most one analysis per run-sample; FAIR hangs a list off the sequencing, so
+    /// it becomes that list's one entry, under the plain identifier.
+    /// </summary>
     [Fact]
-    public void EveryAnalysisIsKept()
+    public void TheAnalysisIsTheSequencingsOneAnalysis()
     {
         var run = Run("R1") with
         {
-            Analyses =
-            [
-                new AnalysisDto { PipelineName = "NextGENe", ReferenceGenome = "GRCh37" },
-                new AnalysisDto { PipelineName = "Dragen", ReferenceGenome = "GRCh38" },
-            ],
+            Analysis = new AnalysisDto { PipelineName = "NextGENe", ReferenceGenome = "GRCh37" },
         };
 
         var sequencing = Assert.Single(Map(new SequencingDto { Samples = [Sample("p0001", run)] }).SamplePreparations)
             .Sequencing!;
 
-        Assert.Equal(2, sequencing.Analyses.Count);
-        Assert.Equal(["NextGENe", "Dragen"], sequencing.Analyses.Select(analysis => analysis.BioinformaticProtocolUsed));
-
-        // The first keeps the plain identifier; the second is told apart rather than overwriting it.
-        Assert.Equal(
-            ["analysis_p0001_R1", "analysis_p0001_R1_1"],
-            sequencing.Analyses.Select(analysis => analysis.AnalysisIdentifier));
-        Assert.All(
-            sequencing.Analyses,
-            analysis => Assert.Equal(sequencing.SequencingIdentifier, analysis.BelongsToSequencing));
+        var analysis = Assert.Single(sequencing.Analyses);
+        Assert.Equal("NextGENe", analysis.BioinformaticProtocolUsed);
+        Assert.Equal("analysis_p0001_R1", analysis.AnalysisIdentifier);
+        Assert.Equal(sequencing.SequencingIdentifier, analysis.BelongsToSequencing);
     }
 
     [Fact]
-    public void AnalysisFilesBecomeTheFormatsTheyAreStoredIn()
+    public void AnalysisFileRolesBecomeTheFormatsTheOutputsAreStoredIn()
     {
         var run = Run("R1") with
         {
-            Analyses =
-            [
-                new AnalysisDto
-                {
-                    PipelineName = "NextGENe",
-                    Files =
-                    [
-                        new SequencingFileDto { Role = "vcf", Path = "/a.vcf", Format = "vcf" },
-                        new SequencingFileDto { Role = "vcf_filtered", Path = "/b.vcf", Format = "vcf" },
-                        new SequencingFileDto { Role = "bam", Path = "/c.bam", Format = "bam" },
-                    ],
-                },
-            ],
+            Analysis = new AnalysisDto { PipelineName = "NextGENe", FileRoles = ["vcf", "vcf_filtered", "bam"] },
         };
 
         var analysis = Assert.Single(
             Assert.Single(Map(new SequencingDto { Samples = [Sample("p0001", run)] }).SamplePreparations)
                 .Sequencing!.Analyses);
 
-        // v2 has nowhere to put a file path, so a file survives only as its format - and both vcf
-        // roles are the same format, so three files become two terms.
+        // v2 has nowhere to put a file, so an output survives only as its format - and both vcf
+        // roles are the same format, so three roles become two terms.
         Assert.Equal(["BAM", "VCF"], analysis.DataFormatsStored);
     }
 
@@ -273,18 +252,7 @@ public sealed class CatalogueSequencingMapperTests
         var misses = new List<UnmappedValue>();
         var run = Run("R1") with
         {
-            Analyses =
-            [
-                new AnalysisDto
-                {
-                    PipelineName = "NextGENe",
-                    Files =
-                    [
-                        new SequencingFileDto { Role = "other", Path = "/a.txt" },
-                        new SequencingFileDto { Role = "cram", Path = "/b.cram" },
-                    ],
-                },
-            ],
+            Analysis = new AnalysisDto { PipelineName = "NextGENe", FileRoles = ["other", "cram"] },
         };
 
         var analysis = Assert.Single(MapOne(run, misses).Sequencing!.Analyses);
@@ -299,7 +267,7 @@ public sealed class CatalogueSequencingMapperTests
     [InlineData("GRCh38", "GRCh38")]   // already a term, used as served
     public void AReferenceGenomeAliasBecomesItsBuild(string alias, string term)
     {
-        var run = Run("R1") with { Analyses = [new AnalysisDto { PipelineName = "NextGENe", ReferenceGenome = alias }] };
+        var run = Run("R1") with { Analysis = new AnalysisDto { PipelineName = "NextGENe", ReferenceGenome = alias } };
 
         Assert.Equal(term, Assert.Single(MapOne(run).Sequencing!.Analyses).ReferenceGenomeUsed);
     }
@@ -310,7 +278,7 @@ public sealed class CatalogueSequencingMapperTests
         var misses = new List<UnmappedValue>();
         var run = Run("R1") with
         {
-            Analyses = [new AnalysisDto { PipelineName = "NextGENe", ReferenceGenome = "T2T-CHM13" }],
+            Analysis = new AnalysisDto { PipelineName = "NextGENe", ReferenceGenome = "T2T-CHM13" },
         };
 
         var analysis = Assert.Single(MapOne(run, misses).Sequencing!.Analyses);
@@ -319,61 +287,6 @@ public sealed class CatalogueSequencingMapperTests
         Assert.Equal("NextGENe", analysis.BioinformaticProtocolUsed);
         Assert.Equal(
             [new UnmappedValue(OntologyFields.ReferenceGenomeUsed, "T2T-CHM13", TermContext.Empty)], misses);
-    }
-
-    [Fact]
-    public void RunSampleFilesAreDropped()
-    {
-        // FAIR Genomes has no file inventory on the preparation or the sequencing, so the reads
-        // themselves go nowhere. Only analysis outputs survive, and only as the formats they are in.
-        var run = Run("R1") with
-        {
-            Files =
-            [
-                new SequencingFileDto { Role = "fastq", Path = "/r1.fastq.gz", Format = "fastq.gz", Read = 1 },
-                new SequencingFileDto { Role = "fastq", Path = "/r2.fastq.gz", Format = "fastq.gz", Read = 2 },
-            ],
-        };
-
-        var withFiles = Map(new SequencingDto { Samples = [Sample("p0001", run)] });
-        var without = Map(new SequencingDto { Samples = [Sample("p0001", Run("R1"))] });
-
-        Assert.Equal(Fingerprint.Of(without), Fingerprint.Of(withFiles));
-    }
-
-    [Fact]
-    public void PanelIdentityAndSampleTypeAreDropped()
-    {
-        var identified = Run("R1") with
-        {
-            SampleType = "dna",
-            SampleIndex = 3,
-            InstrumentModel = "MiSeq",
-            Workflow = "GenerateFASTQ",
-            LibraryPreparation = new LibraryPreparationDto
-            {
-                Panel = new PanelDto
-                {
-                    PanelId = "panel-1",
-                    Name = "TruSight Oncology 500",
-                    Abbreviation = "TSO",
-                    Vendor = "Illumina",
-                    CatalogueCode = "TSO500",
-                    TargetRegionsRef = "tso.bed",
-                    Genes = ["BRCA1"],
-                },
-            },
-        };
-
-        var bare = Run("R1") with
-        {
-            LibraryPreparation = new LibraryPreparationDto { Panel = new PanelDto { Genes = ["BRCA1"] } },
-        };
-
-        // Only the genes cross over: everything else the panel and the run-sample state has no FAIR slot.
-        Assert.Equal(
-            Fingerprint.Of(Map(new SequencingDto { Samples = [Sample("p0001", bare)] })),
-            Fingerprint.Of(Map(new SequencingDto { Samples = [Sample("p0001", identified)] })));
     }
 
     [Fact]
@@ -444,14 +357,13 @@ public sealed class CatalogueSequencingMapperTests
 
     /// <summary>
     /// The platform and the instrument serial go to the resolver as served: neither is a term, so the
-    /// mapping table turns them into one - the model from the serial's prefix, not from the served
-    /// <c>instrument_model</c> folder name.
+    /// mapping table turns them into one - the model from the serial's prefix.
     /// </summary>
     [Fact]
     public void TheRunsPlatformAndSerialBecomeTerms()
     {
         var misses = new List<UnmappedValue>();
-        var run = Run("R1") with { Platform = "Illumina", InstrumentId = "NB552710", InstrumentModel = "NextSeq" };
+        var run = Run("R1") with { Platform = "Illumina", InstrumentId = "NB552710" };
 
         var sequencing = MapOne(run, misses).Sequencing!;
 
@@ -523,7 +435,7 @@ public sealed class CatalogueSequencingMapperTests
     [Fact]
     public void TheSequencingChainKeepsTheIdentifiersTheSourceAlreadyPseudonymized()
     {
-        var run = Run("RUN1") with { Analyses = [new AnalysisDto { PipelineName = "NextGENe" }] };
+        var run = Run("RUN1") with { Analysis = new AnalysisDto { PipelineName = "NextGENe" } };
 
         var payload = Map(new SequencingDto { Samples = [Sample("mmci_predictive_abc", run)] });
 
@@ -559,21 +471,21 @@ public sealed class CatalogueSequencingMapperTests
         TermResolver? terms = null) =>
         CatalogueSequencingMapper.ToPayload(dto, SamplePseudonym, terms ?? LiveTerms.Resolver(), misses ?? []);
 
-    private static SamplePreparationRecord MapOne(SequencingRunDto run, ICollection<UnmappedValue>? misses = null) =>
+    private static SamplePreparationRecord MapOne(RunSampleDto run, ICollection<UnmappedValue>? misses = null) =>
         Assert.Single(Map(new SequencingDto { Samples = [Sample("p0001", run)] }, misses).SamplePreparations);
 
-    private static SequencingRunDto WithKits(string? libraryPrepKit, string? targetEnrichmentKit) =>
+    private static RunSampleDto WithKits(string? libraryPrepKit, string? targetEnrichmentKit) =>
         Run("R1") with
         {
-            LibraryPreparation = new LibraryPreparationDto
+            Library = new LibraryDto
             {
                 LibraryPrepKit = libraryPrepKit,
                 TargetEnrichmentKit = targetEnrichmentKit,
             },
         };
 
-    private static SequencingSampleDto Sample(string sampleId, params SequencingRunDto[] runs) =>
-        new() { SampleId = sampleId, IdScheme = "mmci_predictive", Runs = runs };
+    private static SequencingSampleDto Sample(string pseudonymizedPredictiveNumber, params RunSampleDto[] runSamples) =>
+        new() { PseudonymizedPredictiveNumber = pseudonymizedPredictiveNumber, RunSamples = runSamples };
 
-    private static SequencingRunDto Run(string runId) => new() { RunId = runId };
+    private static RunSampleDto Run(string runId) => new() { RunId = runId };
 }

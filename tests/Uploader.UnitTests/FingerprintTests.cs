@@ -62,9 +62,9 @@ public sealed class FingerprintTests
     {
         // A sample resequenced on a second run must read as changed, not as the same record: the
         // preparation list is what change detection has to see.
-        SequencingRunDto first = new() { RunId = "R1" }, second = new() { RunId = "R2" };
-        SequencingDto Sequenced(params SequencingRunDto[] runs) =>
-            new() { Samples = [new SequencingSampleDto { SampleId = "p0001", Runs = runs }] };
+        RunSampleDto first = new() { RunId = "R1" }, second = new() { RunId = "R2" };
+        SequencingDto Sequenced(params RunSampleDto[] runs) =>
+            new() { Samples = [new SequencingSampleDto { PseudonymizedPredictiveNumber = "p0001", RunSamples = runs }] };
 
         Assert.NotEqual(
             Fingerprint.Of(CatalogueSequencingMapper.ToPayload(Sequenced(first), "mmci_sample_S1", LiveTerms.Resolver(), [])),
