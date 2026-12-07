@@ -1,6 +1,6 @@
-using SequencingApi.Domain.Panels;
+using SequencingApi.Domain.Libraries;
+using SequencingApi.Domain.PredictiveMappings;
 using SequencingApi.Domain.Runs;
-using SequencingApi.Domain.Samples;
 
 namespace SequencingApi.Application.Abstractions.DataSource;
 
@@ -10,11 +10,11 @@ namespace SequencingApi.Application.Abstractions.DataSource;
 /// </summary>
 /// <remarks>
 /// One list per aggregate root, because each has its own repository and each is saved independently.
-/// The three are not nested: a run is shared by many samples and a panel by many runs, so nesting
-/// them would duplicate the same run metadata across every sample that mentions it.
+/// Runs carry their run-samples; libraries and mapping entries are not nested under them, because a
+/// library is shared by many run-samples and a mapping entry may have no sample folder at all.
 /// </remarks>
 public sealed record RecordReadResult(
-    IReadOnlyList<SampleAggregate> Samples,
     IReadOnlyList<SequencingRunAggregate> Runs,
-    IReadOnlyList<PanelAggregate> Panels,
+    IReadOnlyList<LibraryAggregate> Libraries,
+    IReadOnlyList<PredictiveMappingAggregate> PredictiveMappings,
     IReadOnlyList<RecordReadError> Errors);

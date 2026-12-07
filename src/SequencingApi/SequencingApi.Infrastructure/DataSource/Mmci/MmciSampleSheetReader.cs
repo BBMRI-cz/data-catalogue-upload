@@ -9,6 +9,7 @@ namespace SequencingApi.Infrastructure.DataSource.Mmci;
 /// and <c>[Settings]</c> are key/value pairs, <c>[Reads]</c> is a bare list of numbers, and only
 /// <c>[Data]</c> has a column header row. Columns also differ by instrument (NextSeq adds
 /// <c>Sample_Type</c> and <c>Pair_ID</c>), so <c>[Data]</c> is read by column name, never by index.
+/// Only the header's values and the samples' ids are taken: nothing else in the sheet is stored.
 /// </remarks>
 internal static class MmciSampleSheetReader
 {
@@ -16,12 +17,10 @@ internal static class MmciSampleSheetReader
 
     private const string DataSection = "data";
     private const string HeaderSection = "header";
-    private const string ReadsSection = "reads";
 
     public static MmciSampleSheet Read(string content)
     {
         var header = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var readLengths = new List<int>();
         var rows = new List<MmciSampleSheetRow>();
 
         var section = string.Empty;
@@ -50,10 +49,6 @@ internal static class MmciSampleSheetReader
                     header[cells[0]] = cells[1];
                     break;
 
-                case ReadsSection when MmciSourceValues.Int32(cells[0]) is { } cycles:
-                    readLengths.Add(cycles);
-                    break;
-
                 case DataSection when dataColumns is null:
                     // The first row after [Data] is the column header, whatever it is called.
                     dataColumns = cells;
@@ -62,15 +57,12 @@ internal static class MmciSampleSheetReader
                 case DataSection:
                     if (Cell(cells, dataColumns, "Sample_ID") is { Length: > 0 } sampleId)
                     {
-                        rows.Add(new MmciSampleSheetRow(
-                            sampleId,
-                            Cell(cells, dataColumns, "Sample_Type"),
-                            rows.Count + 1));
+                        rows.Add(new MmciSampleSheetRow(sampleId));
                     }
 
                     break;
 
-                // [Settings] and any section a future control-software version adds are skipped: this
+                // [Reads], [Settings] and any section a future control-software version adds are skipped: this
                 // reader takes what it needs by name and ignores the rest, so an unknown section is
                 // not a parse failure.
                 default:
@@ -78,7 +70,7 @@ internal static class MmciSampleSheetReader
             }
         }
 
-        return new MmciSampleSheet(header, readLengths, rows);
+        return new MmciSampleSheet(header, rows);
     }
 
     /// <summary>

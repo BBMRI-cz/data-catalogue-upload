@@ -5,8 +5,8 @@ namespace SequencingApi.UnitTests;
 
 /// <summary>
 /// Sample-sheet parsing. The sheet is an INI-style CSV whose sections mean different things, and whose
-/// <c>[Data]</c> columns differ by instrument — NextSeq adds the DNA/RNA column that MiSeq has no
-/// concept of — so every column is read by name.
+/// <c>[Data]</c> columns differ by instrument — NextSeq adds a DNA/RNA column that MiSeq has no
+/// concept of — so the sample id is read by column name.
 /// </summary>
 public sealed class MmciSampleSheetReaderTests
 {
@@ -43,65 +43,31 @@ public sealed class MmciSampleSheetReaderTests
         """;
 
     [Fact]
-    public void ReadsTheHeaderValuesThatAppearNowhereElse()
+    public void ReadsTheExperimentNameTheLibraryIsMatchedBy()
     {
-        var sheet = MmciSampleSheetReader.Read(MiSeqSheet);
-
-        Assert.Equal("HyperCap-EP-240103", sheet.ExperimentName);
-        Assert.Equal("GenerateFASTQ", sheet.Workflow);
-        Assert.Equal("FASTQ Only", sheet.Application);
-        Assert.Equal("KAPA HyperPlus", sheet.Assay);
-        Assert.Equal("Amplicon", sheet.Chemistry);
+        Assert.Equal("HyperCap-EP-240103", MmciSampleSheetReader.Read(MiSeqSheet).ExperimentName);
+        Assert.Equal("TSO500_Run2024_9", MmciSampleSheetReader.Read(NextSeqSheet).ExperimentName);
     }
 
     [Fact]
-    public void ReadsTheDataRowsInOrderWithTheirPosition()
+    public void ReadsTheDataRowsInOrder()
     {
         var sheet = MmciSampleSheetReader.Read(MiSeqSheet);
 
         Assert.Equal(["mmci_predictive_0001", "mmci_predictive_0002"], sheet.Rows.Select(row => row.SampleId));
-        Assert.Equal([1, 2], sheet.Rows.Select(row => row.Position));
     }
 
     [Fact]
-    public void ReadsTheReadLengths()
+    public void TheSampleIdIsFoundByNameNotByPosition()
     {
-        var sheet = MmciSampleSheetReader.Read(MiSeqSheet);
-
-        Assert.Equal([151, 151], sheet.ReadLengths);
-    }
-
-    [Fact]
-    public void MiSeqSheetsHaveNoSampleTypeAtAll()
-    {
-        var sheet = MmciSampleSheetReader.Read(MiSeqSheet);
-
-        Assert.All(sheet.Rows, row => Assert.Null(row.SampleType));
-    }
-
-    [Fact]
-    public void ReadsTheNextSeqSampleTypeColumn()
-    {
-        // Load-bearing: within one run a sample is either DNA or RNA, and they feed different analyses.
-        var sheet = MmciSampleSheetReader.Read(NextSeqSheet);
-
-        Assert.Equal("DNA", sheet.Rows[0].SampleType);
-        Assert.Equal("RNA", sheet.Rows[1].SampleType);
-    }
-
-    [Fact]
-    public void ColumnsAreFoundByNameNotByPosition()
-    {
-        // Same columns, different order: reading by index would silently swap the values.
+        // NextSeq puts other columns ahead of it: reading by index would take the index sequence.
         var reordered = MmciSampleSheetReader.Read("""
             [Data]
             index,Sample_Type,Sample_ID
             TAAGGCGA,RNA,mmci_predictive_0042
             """);
 
-        var row = Assert.Single(reordered.Rows);
-        Assert.Equal("mmci_predictive_0042", row.SampleId);
-        Assert.Equal("RNA", row.SampleType);
+        Assert.Equal("mmci_predictive_0042", Assert.Single(reordered.Rows).SampleId);
     }
 
     [Fact]

@@ -21,13 +21,10 @@ public sealed class MmciLibrariesTableReaderTests
 
         Assert.Equal("HyperCap MOP", row.PanelName);
         Assert.Equal("MMCI_MOP_2022d", row.ParametersText);
-        Assert.Equal("MOP2022D", row.CatalogueCode);
-        Assert.Equal("Roche", row.Vendor);
         Assert.Equal("HC", row.Abbreviation);
         Assert.Equal("KAPA HyperPlus", row.LibraryPrepKit);
         Assert.Equal("KAPA HyperCap", row.TargetEnrichmentKit);
         Assert.Equal(["BRCA1", "BRCA2", "TP53"], row.Genes);
-        Assert.Equal("MMCI_MOP_2022d_capture_targets.bed", row.BedFile);
         Assert.False(row.PcrFree);
         Assert.True(row.UmiPresent);
     }
@@ -37,18 +34,16 @@ public sealed class MmciLibrariesTableReaderTests
     {
         // The shape of the two TruSight rows in the live table: the gene cell packs a DNA and an RNA
         // list separated by a semicolon, so the spreadsheet quoted it. Splitting on every semicolon
-        // gave the row one field too many and slid Vendor, Abbreviation and the BED file along by
-        // one — publishing a 400-character gene list as the vendor and "TRUE" as the BED file.
+        // gave the row one field too many and slid every column after it along by one — publishing a
+        // 400-character gene list as the vendor and "TRUE" as the BED file.
         var row = Assert.Single(MmciLibrariesTableReader.Parse("""
             Panel;Text in parameters;code in the molgenis catalogue;Availability Date Range;Genes (*all coding regions covered);Vendor;Abbreviation;Library Preparation Kit;PCR Free;Target Enrichment Kit;UMIs Present;BED file
             TruSight Oncology 500 v2;no_parameters;FG_0000782;15.10.2025-now;"DNA panel: ABL1*, ABL2*; RNA panel: ALK*, BCR*";Illumina;TSO500v2;TruSight Oncology 500 Assay;NEPRAVDA;TruSight Oncology Enrichment;PRAVDA;TSO500bedTargetVisible.bed
             """));
 
-        Assert.Equal("Illumina", row.Vendor);
         Assert.Equal("TSO500v2", row.Abbreviation);
         Assert.Equal("TruSight Oncology 500 Assay", row.LibraryPrepKit);
         Assert.Equal("TruSight Oncology Enrichment", row.TargetEnrichmentKit);
-        Assert.Equal("TSO500bedTargetVisible.bed", row.BedFile);
         Assert.False(row.PcrFree);
         Assert.True(row.UmiPresent);
 
@@ -79,16 +74,6 @@ public sealed class MmciLibrariesTableReaderTests
         Assert.Null(row.AvailableTo);
         Assert.True(row.CoversDate(new DateOnly(2099, 1, 1)));
         Assert.False(row.CoversDate(new DateOnly(2020, 1, 1)));
-    }
-
-    [Fact]
-    public void ThePanelIdIsStableAcrossReadsSoReIngestingProducesTheSameRows()
-    {
-        var first = Assert.Single(MmciLibrariesTableReader.Parse(Csv));
-        var second = Assert.Single(MmciLibrariesTableReader.Parse(Csv));
-
-        Assert.Equal(first.PanelId, second.PanelId);
-        Assert.Equal("hypercap-mop-20220101", first.PanelId.Value);
     }
 
     [Fact]
@@ -176,7 +161,6 @@ public sealed class MmciLibrariesTableReaderTests
 
             var row = Assert.Single(rows);
             Assert.Equal("MMCI_MOP_2024a", row.ParametersText);           // newest version wins
-            Assert.Equal("MMCI_MOP_2024a_capture_targets.bed", row.BedFile);
             Assert.Equal(250, row.InputAmount);                            // back-filled
             Assert.Equal(350, row.IntendedInsertSize);
             Assert.Equal(151, row.IntendedReadLength);

@@ -184,23 +184,14 @@ public sealed class MmciPanelMatcherTests
     }
 
     [Fact]
-    public void AMatchedRowBecomesTheLibraryPreparation()
+    public void AMatchedRowCarriesItsPreparationFields()
     {
         var match = MmciPanelMatcher.Match(Rows, "Reference: ELIGENE_PROST", null, null);
 
-        var preparation = MmciPanelMatcher.ToLibraryPreparation(match);
-
-        Assert.NotNull(preparation);
-        Assert.Equal("eligene-prostate-20200101", preparation!.PanelId!.Value.Value);
-        Assert.Equal("EliGene", preparation.LibraryPrepKit);
-        Assert.True(preparation.PcrFree);
-        Assert.False(preparation.UmiPresent);
-    }
-
-    [Fact]
-    public void NoMatchMeansNoLibraryPreparationAtAll()
-    {
-        // The domain makes this nullable precisely because resolution routinely fails.
-        Assert.Null(MmciPanelMatcher.ToLibraryPreparation(null));
+        Assert.NotNull(match);
+        Assert.Equal("EliGene Prostate", match!.PanelName);
+        Assert.Equal("EliGene", match.LibraryPrepKit);
+        Assert.True(match.PcrFree);
+        Assert.False(match.UmiPresent);
     }
 }

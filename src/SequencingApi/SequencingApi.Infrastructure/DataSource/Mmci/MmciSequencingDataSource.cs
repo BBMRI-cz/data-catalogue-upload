@@ -1,9 +1,9 @@
 using ErrorOr;
 using SequencingApi.Application.Abstractions.DataSource;
 using SequencingApi.Domain.Common;
-using SequencingApi.Domain.Panels;
+using SequencingApi.Domain.Libraries;
+using SequencingApi.Domain.PredictiveMappings;
 using SequencingApi.Domain.Runs;
-using SequencingApi.Domain.Samples;
 
 namespace SequencingApi.Infrastructure.DataSource.Mmci;
 
@@ -14,9 +14,9 @@ namespace SequencingApi.Infrastructure.DataSource.Mmci;
 /// </summary>
 /// <remarks>
 /// The tree is organised by run: year, then instrument, then (for MiSeq) how complete the run is, then
-/// one folder per run holding one folder per sample. The domain is organised by sample, because a
-/// sample is routinely sequenced more than once. Reading therefore happens run-by-run and is then
-/// regrouped by sample at the end.
+/// one folder per run holding one folder per sample. The domain is organised the same way — a run
+/// owns its run-samples — so each run folder becomes one run aggregate. The libraries table and the
+/// pseudonymizer's mapping sit outside the tree and become aggregates of their own.
 /// <para>
 /// The guiding rule throughout, taken from the source survey: the folder tree is the truth about what
 /// data exists, not the sample sheet, and almost every "always" — always paired-end, always two read
@@ -65,10 +65,11 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
             return Error.Failure("Sequencing.NoRuns", $"no sequencing runs found in: {_organisedRunsPath}");
         }
 
-        // The libraries table is optional: without it panels go unresolved, which the model can
-        // express — unlike a failed ingest, which loses the sequencing data too.
+        // The libraries table is optional: without it no run-sample is linked to a library, which the
+        // model can express — unlike a failed ingest, which loses the sequencing data too.
         var (libraryRows, libraryProblems) = MmciLibrariesTableReader.ReadDirectory(_librariesPath);
         Report(errors, _librariesPath, libraryProblems);
+        var (libraries, libraryIdByRow) = BuildLibraries(libraryRows, errors);
 
         // The mapping table is not optional; see ReadMappingTable. Read before the tree walk so the
         // refusal costs seconds rather than the minutes the walk takes.
@@ -79,18 +80,15 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
         }
 
         var runs = new List<SequencingRunAggregate>();
-        var runSamplesByExternalId = new Dictionary<string, List<RunSample>>(StringComparer.Ordinal);
-
         foreach (var folder in runFolders)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ReadRun(folder, libraryRows, runs, runSamplesByExternalId, errors);
+            ReadRun(folder, libraryRows, libraryIdByRow, runs, errors);
         }
 
-        var samples = BuildSamples(runSamplesByExternalId, mappingTable.Value, errors);
-        var panels = BuildPanels(libraryRows, errors);
+        var mappings = BuildMappings(mappingTable.Value, errors);
 
-        return new RecordReadResult(samples, runs, panels, errors);
+        return new RecordReadResult(runs, libraries, mappings, errors);
     }
 
     /// <summary>
@@ -98,8 +96,8 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
     /// </summary>
     /// <remarks>
     /// De-duplication is not optional: a run id can appear under two different completeness folders,
-    /// and the aggregate rejects a sample carrying the same run twice. The copy with more sample
-    /// folders wins, because the reason a run is filed twice is that one copy is the incomplete one.
+    /// and a run is stored once. The copy with more sample folders wins, because the reason a run is
+    /// filed twice is that one copy is the incomplete one.
     /// </remarks>
     private List<MmciRunFolder> DiscoverRunFolders(List<RecordReadError> errors)
     {
@@ -134,7 +132,7 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
                 {
                     foreach (var runPath in Subdirectories(machinePath))
                     {
-                        Keep(byRunId, new MmciRunFolder(runPath, "NextSeq", "nextseq"), errors);
+                        Keep(byRunId, new MmciRunFolder(runPath, "nextseq"), errors);
                     }
 
                     continue;
@@ -145,7 +143,7 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
                     var subtype = Path.GetFileName(subtypePath);
                     foreach (var runPath in Subdirectories(subtypePath))
                     {
-                        Keep(byRunId, new MmciRunFolder(runPath, "MiSeq", subtype), errors);
+                        Keep(byRunId, new MmciRunFolder(runPath, subtype), errors);
                     }
                 }
             }
@@ -177,38 +175,37 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
     private void ReadRun(
         MmciRunFolder folder,
         IReadOnlyList<MmciLibraryRow> libraryRows,
+        IReadOnlyDictionary<MmciLibraryRow, LibraryId> libraryIdByRow,
         List<SequencingRunAggregate> runs,
-        Dictionary<string, List<RunSample>> runSamplesByExternalId,
         List<RecordReadError> errors)
     {
         var sheet = ReadSampleSheet(folder.Path);
 
-        var run = MmciRunMetadataReader.Read(folder.Path, folder.RunId, folder.InstrumentModel, folder.SourceClass, sheet);
-        if (run.IsError)
-        {
-            errors.Add(new RecordReadError(Name, Relative(folder.Path), Describe(run.Errors)));
-            return;
-        }
-
-        runs.Add(run.Value);
+        // Read ahead of the run itself: matching a sample folder to its library needs the date.
+        var runDate = MmciRunMetadataReader.RunDate(folder.Path, folder.RunId);
 
         var samplesPath = Path.Join(folder.Path, SamplesFolder);
-        var sheetRows = IndexSheetRows(sheet, samplesPath, errors);
+        ReportRepeatedSheetRows(sheet, samplesPath, errors);
         var seenInTree = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var runSamples = new List<RunSample>();
 
         foreach (var samplePath in Subdirectories(samplesPath))
         {
-            var externalId = Path.GetFileName(samplePath);
-            seenInTree.Add(externalId);
+            var pseudonym = Path.GetFileName(samplePath);
+            seenInTree.Add(pseudonym);
 
-            var sheetRow = sheetRows.GetValueOrDefault(externalId);
+            // The library is recorded nowhere in the run, so it is matched here, from the parameters
+            // file the pipeline wrote or the run's experiment name. The file's text is stored too, as
+            // the run-sample's library clue, so the match can be re-checked against what it read.
+            var libraryClue = ReadParametersFile(samplePath);
+            var matched = MmciPanelMatcher.Match(libraryRows, libraryClue, sheet.ExperimentName, runDate);
+            LibraryId? libraryId = matched is not null && libraryIdByRow.TryGetValue(matched, out var id) ? id : null;
 
-            var (runSample, problems) = MmciSampleFolderReader.Read(
-                samplePath, folder.RunId, sheetRow, _organisedRunsPath);
-
-            // Reported whatever the outcome: a file that names another sample is the source's own
-            // inconsistency and has to stay visible even when the rest of the folder reads fine.
-            Report(errors, Relative(samplePath), problems);
+            var runSample = RunSample.Create(
+                pseudonym,
+                libraryClue,
+                libraryId,
+                MmciSampleFolderReader.ReadAnalysis(samplePath));
 
             if (runSample.IsError)
             {
@@ -216,30 +213,7 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
                 continue;
             }
 
-            // The orphan case: a folder the sheet never mentioned that turned out to hold no
-            // sequencing either. Reported so the source's own inconsistency stays visible, but not
-            // ingested — there is nothing here to record. Judged on what was read rather than on
-            // whether the directory is literally empty, because a folder can hold files that are not
-            // sequencing data, and "no data" is the fact that actually matters.
-            if (sheetRow is null && runSample.Value.Files.Count == 0 && runSample.Value.Analyses.Count == 0)
-            {
-                errors.Add(new RecordReadError(
-                    Name,
-                    Relative(samplePath),
-                    "sample folder absent from the sample sheet holds no sequencing data"));
-                continue;
-            }
-
-            var withPanel = AttachPanel(runSample.Value, samplePath, libraryRows, sheet, run.Value.RunDate);
-            ReportUnexpectedReadCount(withPanel, run.Value, samplePath, errors);
-
-            if (!runSamplesByExternalId.TryGetValue(externalId, out var list))
-            {
-                list = [];
-                runSamplesByExternalId[externalId] = list;
-            }
-
-            list.Add(withPanel);
+            runSamples.Add(runSample.Value);
         }
 
         // The other half of the reconciliation: the sheet promised a sample the tree never produced.
@@ -250,34 +224,32 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
                 Relative(Path.Join(samplesPath, missing.SampleId)),
                 "sample listed in the sample sheet has no folder in the run"));
         }
+
+        var run = MmciRunMetadataReader.Read(folder.Path, folder.RunId, folder.SourceClass, sheet, runSamples);
+        if (run.IsError)
+        {
+            errors.Add(new RecordReadError(Name, Relative(folder.Path), Describe(run.Errors)));
+            return;
+        }
+
+        runs.Add(run.Value);
     }
 
     /// <summary>
-    /// Index a run's sample-sheet rows by sample id, reporting — rather than throwing on — a sample
-    /// the sheet lists more than once.
+    /// Report a sample the run's sample sheet lists more than once.
     /// </summary>
     /// <remarks>
-    /// The obvious <c>ToDictionary</c> throws on a repeated key, and this is the one place in the
-    /// reader where bad source data could do that: <see cref="ReadRecords"/> guards nothing, so the
-    /// exception would leave the endpoint returning 500 with not one record persisted — every run in
-    /// the corpus lost to a single duplicated line in a single sheet. Everything else here reports
-    /// and carries on, and so does this.
-    /// <para>
-    /// First row wins, which is the same rule <see cref="MmciMappingTableReader"/> applies to a
-    /// duplicate pseudonymized id, and the rows carry nothing that would let a later duplicate be
-    /// judged the better one.
-    /// </para>
+    /// The sheet is not what decides which samples a run holds — the folders are — so a repeated line
+    /// changes nothing that is stored. It is reported because it is the source's own inconsistency,
+    /// and the same sheet is what the operators fill the experiment name in.
     /// </remarks>
-    private Dictionary<string, MmciSampleSheetRow> IndexSheetRows(
-        MmciSampleSheet sheet,
-        string samplesPath,
-        List<RecordReadError> errors)
+    private void ReportRepeatedSheetRows(MmciSampleSheet sheet, string samplesPath, List<RecordReadError> errors)
     {
-        var rows = new Dictionary<string, MmciSampleSheetRow>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var row in sheet.Rows)
         {
-            if (!rows.TryAdd(row.SampleId, row))
+            if (!seen.Add(row.SampleId))
             {
                 errors.Add(new RecordReadError(
                     Name,
@@ -285,164 +257,95 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
                     "sample listed more than once in the sample sheet; the first row was used"));
             }
         }
-
-        return rows;
     }
 
     /// <summary>
-    /// Resolve the sample's panel and re-create the run-sample carrying it. Done here rather than in
-    /// the folder reader because matching needs the libraries table and the run's date, neither of
-    /// which is a property of the sample folder.
-    /// </summary>
-    private static RunSample AttachPanel(
-        RunSample runSample,
-        string samplePath,
-        IReadOnlyList<MmciLibraryRow> libraryRows,
-        MmciSampleSheet sheet,
-        DateOnly? runDate)
-    {
-        var matched = MmciPanelMatcher.Match(
-            libraryRows,
-            ReadParametersFile(samplePath),
-            sheet.ExperimentName,
-            runDate);
-
-        if (MmciPanelMatcher.ToLibraryPreparation(matched) is not { } preparation)
-        {
-            return runSample;
-        }
-
-        var withPanel = RunSample.Create(
-            runSample.RunId.Value,
-            sampleIndex: runSample.SampleIndex,
-            sampleType: runSample.SampleType,
-            laneCount: runSample.LaneCount,
-            libraryPreparation: preparation,
-            files: runSample.Files,
-            analyses: runSample.Analyses);
-
-        return withPanel.IsError ? runSample : withPanel.Value;
-    }
-
-    /// <summary>
-    /// Flag a sample whose read-file count disagrees with the run's own read structure, in either
-    /// direction. The expectation is derived from what the instrument actually did — reads times
-    /// lanes — never from an assumption that sequencing is paired-end, because a large minority of
-    /// these runs are not.
+    /// One library per row of the libraries table, keyed by the id the library computes from its name
+    /// and start date, together with the id each row was given, for the matcher's answers.
     /// </summary>
     /// <remarks>
-    /// A surplus is reported as well as a shortfall, and is arguably the more interesting of the two:
-    /// files that should not be there had to come from somewhere. Reporting only shortfalls is what
-    /// let another sample's reads sit unnoticed in a folder for two iterations — every run affected by
-    /// that turned out to have a surplus here.
+    /// Two rows that give the same id are one library listed twice: the first is kept and the second
+    /// is reported. A run-sample matched to the second still links to that id, which is the library
+    /// of the same name and window.
     /// </remarks>
-    private void ReportUnexpectedReadCount(
-        RunSample runSample,
-        SequencingRunAggregate run,
-        string samplePath,
+    private (List<LibraryAggregate> Libraries, Dictionary<MmciLibraryRow, LibraryId> IdByRow) BuildLibraries(
+        IReadOnlyList<MmciLibraryRow> rows,
         List<RecordReadError> errors)
     {
-        if (run.ExpectedFastqFilesPerSample is not { } expected || expected <= 0)
-        {
-            return;
-        }
-
-        var actual = runSample.Files.Count(file => file.Role == Domain.FileRole.Fastq);
-
-        // Zero is its own, well-understood state (a sample folder with no reads at all, which over a
-        // hundred of them are) and is left to HasFastq rather than reported as a shortfall.
-        if (actual == 0 || actual == expected)
-        {
-            return;
-        }
-
-        var direction = actual < expected ? "found" : "found more:";
-        errors.Add(new RecordReadError(
-            Name,
-            Relative(samplePath),
-            $"expected {expected} read files from the run's read structure, {direction} {actual}"));
-    }
-
-    /// <summary>
-    /// Regroup the run-samples into sample aggregates — the point at which a re-sequenced sample stops
-    /// being several unrelated folders and becomes one sample with a history.
-    /// </summary>
-    private List<SampleAggregate> BuildSamples(
-        Dictionary<string, List<RunSample>> runSamplesByExternalId,
-        MmciMappingTable mappingTable,
-        List<RecordReadError> errors)
-    {
-        var samples = new List<SampleAggregate>();
-
-        foreach (var (externalId, runSamples) in runSamplesByExternalId.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-        {
-            var sample = SampleAggregate.Create(
-                externalId,
-                idScheme: MmciIdScheme,
-                // The tree only ever knows the pseudonymized number; the real one, which is what the
-                // patient service stores, exists solely in the mapping table.
-                predictiveNumber: mappingTable.RealPredictiveNumber(externalId),
-                runSamples: runSamples);
-
-            if (sample.IsError)
-            {
-                errors.Add(new RecordReadError(Name, externalId, Describe(sample.Errors)));
-                continue;
-            }
-
-            samples.Add(sample.Value);
-        }
-
-        return samples;
-    }
-
-    private List<PanelAggregate> BuildPanels(IReadOnlyList<MmciLibraryRow> rows, List<RecordReadError> errors)
-    {
-        var panels = new List<PanelAggregate>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var libraries = new List<LibraryAggregate>();
+        var idByRow = new Dictionary<MmciLibraryRow, LibraryId>(ReferenceEqualityComparer.Instance);
+        var seen = new HashSet<LibraryId>();
 
         foreach (var row in rows)
         {
-            if (!seen.Add(row.PanelId.Value))
-            {
-                continue;
-            }
-
-            var panel = PanelAggregate.Create(
-                row.PanelId.Value,
-                name: row.PanelName,
-                abbreviation: row.Abbreviation,
-                vendor: row.Vendor,
-                // ponytail: the libraries table has no assay column. The run's sample sheet does, and
-                // that is where assay is recorded instead.
-                assay: null,
-                catalogueCode: row.CatalogueCode,
-                genes: row.Genes,
-                targetRegionsRef: row.BedFile,
+            var library = LibraryAggregate.Create(
+                row.PanelName,
                 availableFrom: row.AvailableFrom,
-                availableTo: row.AvailableTo);
+                availableTo: row.AvailableTo,
+                abbreviation: row.Abbreviation,
+                matchText: row.ParametersText,
+                genes: row.Genes,
+                inputAmount: row.InputAmount,
+                libraryPrepKit: row.LibraryPrepKit,
+                pcrFree: row.PcrFree,
+                targetEnrichmentKit: row.TargetEnrichmentKit,
+                umiPresent: row.UmiPresent,
+                intendedInsertSize: row.IntendedInsertSize,
+                intendedReadLength: row.IntendedReadLength);
 
-            if (panel.IsError)
+            if (library.IsError)
             {
-                errors.Add(new RecordReadError(Name, row.PanelName, Describe(panel.Errors)));
+                errors.Add(new RecordReadError(Name, row.PanelName, Describe(library.Errors)));
                 continue;
             }
 
-            panels.Add(panel.Value);
+            idByRow[row] = library.Value.Id;
+            if (!seen.Add(library.Value.Id))
+            {
+                errors.Add(new RecordReadError(
+                    Name,
+                    row.PanelName,
+                    $"library {library.Value.Id} is listed more than once in the libraries table; the first row was used"));
+                continue;
+            }
+
+            libraries.Add(library.Value);
         }
 
-        return panels;
+        return (libraries, idByRow);
+    }
+
+    /// <summary>
+    /// Every entry of the mapping, whether or not a sample folder carries its pseudonym: an entry is
+    /// stored as read, and only a lookup decides what it reaches.
+    /// </summary>
+    private List<PredictiveMappingAggregate> BuildMappings(MmciMappingTable mappingTable, List<RecordReadError> errors)
+    {
+        var mappings = new List<PredictiveMappingAggregate>();
+
+        foreach (var entry in mappingTable.Entries)
+        {
+            var mapping = PredictiveMappingAggregate.Create(entry.PseudonymizedPredictiveNumber, entry.RealPredictiveNumber);
+            if (mapping.IsError)
+            {
+                errors.Add(new RecordReadError(Name, entry.PseudonymizedPredictiveNumber, Describe(mapping.Errors)));
+                continue;
+            }
+
+            mappings.Add(mapping.Value);
+        }
+
+        return mappings;
     }
 
     /// <summary>
     /// Read the predictive-number mapping, which ingestion cannot proceed without.
     /// </summary>
     /// <remarks>
-    /// Required rather than optional, and the difference only shows up on the second ingest. Falling
-    /// back to an empty table costs a first run its predictive numbers, which is survivable — but a
-    /// re-run persists those absent numbers over the good ones already stored, so a mapping file that
-    /// is briefly unreadable silently erases the one field the uploader joins on, for every sample at
-    /// once. Nothing downstream can distinguish that from a corpus that genuinely has no mapping.
+    /// Required rather than optional. Every ingest replaces the stored mapping, so falling back to an
+    /// empty table would erase the one route the uploader joins on, for every sample at once, the
+    /// first time the mapping file is briefly unreadable. Nothing downstream can distinguish that from
+    /// a corpus that genuinely has no mapping.
     /// <para>
     /// Refusing to ingest keeps the stored data intact and says why, which is the safe direction:
     /// stale sequencing data is a smaller harm than sequencing data no patient can be matched to.
@@ -456,8 +359,8 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
             return Error.Failure(
                 "Sequencing.MappingTableMissing",
                 $"predictive-number mapping table not found: {path}. Ingestion cannot proceed without "
-                + "it — every sample would be stored with no predictive number, which is the only "
-                + "field the patient data can be joined on.");
+                + "it — no sample could be found by its predictive number, which is the only field "
+                + "the patient data can be joined on.");
         }
 
         string json;
@@ -541,10 +444,4 @@ internal sealed class MmciSequencingDataSource : ISequencingDataSource
 
     private static string Describe(IReadOnlyList<Error> errors) =>
         string.Join("; ", errors.Select(error => error.Description));
-
-    /// <summary>
-    /// Names the system the sample ids belong to. The domain never interprets the id itself; this is
-    /// what tells a consumer whose naming scheme it is looking at.
-    /// </summary>
-    private const string MmciIdScheme = "mmci_predictive";
 }

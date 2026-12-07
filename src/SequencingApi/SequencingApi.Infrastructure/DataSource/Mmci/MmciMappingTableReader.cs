@@ -20,8 +20,7 @@ internal static class MmciMappingTableReader
 
     /// <summary>
     /// Parse mapping JSON. Returns the table plus the problems found; a malformed document yields the
-    /// empty table and a reason, never an exception — the sequencing data is still worth ingesting
-    /// without the mapping, it just leaves every subject reference unresolved.
+    /// empty table and a reason, never an exception — the caller decides what an empty table means.
     /// </summary>
     public static (MmciMappingTable Table, IReadOnlyList<string> Problems) Read(string json)
     {
@@ -42,7 +41,8 @@ internal static class MmciMappingTableReader
             return (MmciMappingTable.Empty, ["mapping json has no predictive entries"]);
         }
 
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var mapping = new List<MmciMappingEntry>();
         foreach (var entry in entries)
         {
             if (string.IsNullOrWhiteSpace(entry.PseudoNumber) || string.IsNullOrWhiteSpace(entry.PredictiveNumber))
@@ -54,13 +54,17 @@ internal static class MmciMappingTableReader
             // First wins, and the collision is reported: two real numbers claiming one pseudonymized
             // id means the pseudonymizer produced something ambiguous, and silently taking the last
             // would attach a sample's sequencing to whichever patient happened to be written later.
-            if (!map.TryAdd(entry.PseudoNumber.Trim(), entry.PredictiveNumber.Trim()))
+            var pseudonym = entry.PseudoNumber.Trim();
+            if (!seen.Add(pseudonym))
             {
-                problems.Add($"duplicate pseudo_number in mapping table: {entry.PseudoNumber.Trim()}");
+                problems.Add($"duplicate pseudo_number in mapping table: {pseudonym}");
+                continue;
             }
+
+            mapping.Add(new MmciMappingEntry(pseudonym, entry.PredictiveNumber.Trim()));
         }
 
-        return (new MmciMappingTable(map), problems);
+        return (new MmciMappingTable(mapping), problems);
     }
 
     /// <summary>The document shape: one object wrapping a <c>predictive</c> array of id pairs.</summary>

@@ -1,5 +1,3 @@
-using SequencingApi.Domain.Common;
-
 namespace SequencingApi.Infrastructure.DataSource.Mmci;
 
 /// <summary>
@@ -7,14 +5,12 @@ namespace SequencingApi.Infrastructure.DataSource.Mmci;
 /// the text that identifies it in a sample's analysis parameters.
 /// </summary>
 /// <remarks>
-/// Kept as an adapter-side row rather than being split straight into domain types because the
-/// matching needs the parts together — the panel is chosen by <see cref="ParametersText"/> or by name
-/// and date, and only then does the same row supply the preparation fields.
+/// Kept as an adapter-side row, in the table's own vocabulary, because the matcher works on it: the
+/// row is chosen by <see cref="ParametersText"/> or by name and date. Each row becomes one
+/// <c>LibraryAggregate</c>, and a matched row gives a run-sample that library's id.
 /// </remarks>
 internal sealed record MmciLibraryRow
 {
-    public required PanelId PanelId { get; init; }
-
     public required string PanelName { get; init; }
 
     /// <summary>
@@ -25,13 +21,7 @@ internal sealed record MmciLibraryRow
 
     public string? Abbreviation { get; init; }
 
-    public string? Vendor { get; init; }
-
-    public string? CatalogueCode { get; init; }
-
     public IReadOnlyList<string> Genes { get; init; } = [];
-
-    public string? BedFile { get; init; }
 
     public DateOnly? AvailableFrom { get; init; }
 

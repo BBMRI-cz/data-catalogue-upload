@@ -10,31 +10,24 @@ namespace SequencingApi.Infrastructure.DataSource.Mmci;
 /// one the biobank knows the sample by. Only the pseudonymized one is present in the tree, so this
 /// table is the sole route to the real number — which is exactly the value the patient API stores as
 /// a sample's <c>predictive_number</c>, and therefore the only thing that lets the two services be
-/// joined. It becomes <c>SampleAggregate.PredictiveNumber</c>.
-/// <para>
-/// The <c>Real</c> prefix is what keeps the two apart on this side of the boundary: the pseudonymized
-/// one is already carried as the sample's id, so an unqualified "predictive number" would be
-/// ambiguous exactly where the mapping happens.
-/// </para>
+/// joined. Every entry becomes a <c>PredictiveMappingAggregate</c>, whether or not a sample folder
+/// carries its pseudonym.
 /// </remarks>
 internal sealed class MmciMappingTable
 {
-    /// <summary>The empty table — used when no mapping file could be read, so lookups just miss.</summary>
-    public static MmciMappingTable Empty { get; } = new(new Dictionary<string, string>(StringComparer.Ordinal));
+    /// <summary>The empty table — used when no mapping file could be read.</summary>
+    public static MmciMappingTable Empty { get; } = new([]);
 
-    private readonly IReadOnlyDictionary<string, string> _realByPseudonymized;
-
-    public MmciMappingTable(IReadOnlyDictionary<string, string> realByPseudonymized)
+    public MmciMappingTable(IReadOnlyList<MmciMappingEntry> entries)
     {
-        _realByPseudonymized = realByPseudonymized;
+        Entries = entries;
     }
 
-    public int Count => _realByPseudonymized.Count;
+    /// <summary>The entries in file order, each pseudonym once (the first entry for it wins).</summary>
+    public IReadOnlyList<MmciMappingEntry> Entries { get; }
 
-    /// <summary>
-    /// The real predictive number for a pseudonymized one, or null when the table does not cover it.
-    /// A miss is normal, not an error: NextSeq samples in particular are routinely absent.
-    /// </summary>
-    public string? RealPredictiveNumber(string pseudonymizedNumber) =>
-        _realByPseudonymized.GetValueOrDefault(pseudonymizedNumber);
+    public int Count => Entries.Count;
 }
+
+/// <summary>One pseudonymized predictive number and the real one it replaced, trimmed.</summary>
+internal sealed record MmciMappingEntry(string PseudonymizedPredictiveNumber, string RealPredictiveNumber);

@@ -1,5 +1,3 @@
-using SequencingApi.Domain.Samples;
-
 namespace SequencingApi.Infrastructure.DataSource.Mmci;
 
 /// <summary>
@@ -14,8 +12,8 @@ namespace SequencingApi.Infrastructure.DataSource.Mmci;
 /// date glued on, separated by a dash, separated by an underscore, or split across three parts — so
 /// it is treated as a hint, filtered by the run date, and abandoned when it is ambiguous.
 /// <para>
-/// Failing to resolve a panel is an ordinary outcome, not an error: the domain makes
-/// <c>LibraryPreparation</c> and its panel reference nullable precisely because of this.
+/// Failing to resolve a panel is an ordinary outcome, not an error: a run-sample's library id is
+/// nullable precisely because of this.
 /// </para>
 /// </remarks>
 internal static class MmciPanelMatcher
@@ -63,27 +61,6 @@ internal static class MmciPanelMatcher
         }
 
         return MatchByParameters(rows, parametersText) ?? MatchByExperimentName(rows, experimentName, runDate);
-    }
-
-    /// <summary>Build the domain's library preparation from a matched row, or null when nothing matched.</summary>
-    public static LibraryPreparation? ToLibraryPreparation(MmciLibraryRow? row)
-    {
-        if (row is null)
-        {
-            return null;
-        }
-
-        var preparation = LibraryPreparation.Create(
-            panelId: row.PanelId,
-            inputAmount: row.InputAmount,
-            libraryPrepKit: row.LibraryPrepKit,
-            pcrFree: row.PcrFree,
-            targetEnrichmentKit: row.TargetEnrichmentKit,
-            umiPresent: row.UmiPresent,
-            intendedInsertSize: row.IntendedInsertSize,
-            intendedReadLength: row.IntendedReadLength);
-
-        return preparation.IsError ? null : preparation.Value;
     }
 
     /// <summary>

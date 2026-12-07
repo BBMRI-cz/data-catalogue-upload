@@ -8,7 +8,7 @@ namespace SequencingApi.Infrastructure.DataSource.Mmci;
 /// <summary>
 /// Builds a <see cref="SequencingRunAggregate"/> from the metadata files sitting directly inside a
 /// run folder: <c>RunInfo.xml</c>, <c>runParameters.xml</c>/<c>RunParameters.xml</c>,
-/// <c>CompletedJobInfo.xml</c> and <c>GenerateFASTQRunStatistics.xml</c> (MiSeq),
+/// <c>GenerateFASTQRunStatistics.xml</c> and <c>AnalysisLog.txt</c> (MiSeq),
 /// <c>RunCompletionStatus.xml</c> (NextSeq) and the sample sheet's <c>[Header]</c>.
 /// </summary>
 /// <remarks>
@@ -32,51 +32,38 @@ internal static class MmciRunMetadataReader
 {
     /// <summary>
     /// Every run in this tree came off an Illumina instrument. A constant rather than a parsed value:
-    /// the control software's <c>ApplicationName</c> names the software, not the platform, and belongs
-    /// in the run's workflow instead.
+    /// the control software's <c>ApplicationName</c> names the software, not the platform.
     /// </summary>
     private const string Platform = "Illumina";
 
     /// <summary>
     /// Read a run folder's metadata. <paramref name="runId"/> is the folder name, which the tree walk
-    /// has already de-duplicated on; <paramref name="sourceClass"/> is how the source filed the run.
+    /// has already de-duplicated on; <paramref name="sourceClass"/> is how the source filed the run;
+    /// <paramref name="runSamples"/> are its sample folders, already read.
     /// </summary>
     public static ErrorOr<SequencingRunAggregate> Read(
         string runPath,
         string runId,
-        string instrumentModel,
         string sourceClass,
-        MmciSampleSheet sheet)
+        MmciSampleSheet sheet,
+        IReadOnlyList<RunSample> runSamples)
     {
         var runInfo = LoadXml(runPath, "RunInfo.xml");
         var parameters = LoadXml(runPath, "RunParameters.xml") ?? LoadXml(runPath, "runParameters.xml");
-        var completedJob = LoadXml(runPath, "CompletedJobInfo.xml");
         var runCompletion = LoadXml(runPath, "RunCompletionStatus.xml");
         var fastqStats = LoadXml(runPath, "GenerateFASTQRunStatistics.xml");
 
-        var run = runInfo?.Descendants("Run").FirstOrDefault();
         var flowcellLayout = runInfo?.Descendants("FlowcellLayout").FirstOrDefault();
 
         return SequencingRunAggregate.Create(
             runId,
-            runNumber: Int(Attribute(run, "Number")) ?? Int(Value(parameters, "RunNumber", "ScanNumber")),
-            instrumentModel: instrumentModel,
             instrumentId: Element(runInfo, "Instrument") ?? Value(parameters, "ScannerID", "InstrumentID"),
             platform: Platform,
             sourceClass: sourceClass,
-            // The run folder name opens with the run date, which is why it is the fallback: it is the
-            // one place the date is guaranteed to exist even when no metadata file survived.
-            runDate: MmciSourceValues.Date(Element(runInfo, "Date"))
-                ?? MmciSourceValues.ShortDate(Element(runInfo, "Date"))
-                ?? MmciSourceValues.ShortDate(RunIdDatePart(runId)),
+            runDate: RunDate(runInfo, runId),
             flowcellId: Element(runInfo, "Flowcell") ?? Value(parameters, "Barcode", "FlowCellBarcode"),
             laneCount: Int(Attribute(flowcellLayout, "LaneCount")),
-            reads: Reads(runInfo),
-            assay: sheet.Assay,
-            workflow: sheet.Workflow ?? Value(completedJob, "Workflow", "WorkflowType") ?? sheet.Application,
             experimentName: sheet.ExperimentName ?? Value(parameters, "ExperimentName"),
-            chemistry: sheet.Chemistry ?? Value(parameters, "Chemistry"),
-            reagentKit: Value(parameters, "ReagentKitVersion", "ReagentKitBarcode", "ChemistryVersion"),
             percentageQ30: PercentageQ30(runPath),
             // The two instrument families report the run's cluster statistics in different files and
             // in different units, so each field comes from exactly one of them and stays null on the
@@ -86,8 +73,23 @@ internal static class MmciRunMetadataReader
             clusterDensity: MmciSourceValues.Number(Element(runCompletion, "ClusterDensity")),
             estimatedYield: MmciSourceValues.Number(Element(runCompletion, "EstimatedYield")),
             completionStatus: Element(runCompletion, "CompletionStatus"),
-            errorDescription: NoErrorToNull(Element(runCompletion, "ErrorDescription")));
+            errorDescription: NoErrorToNull(Element(runCompletion, "ErrorDescription")),
+            runSamples: runSamples);
     }
+
+    /// <summary>
+    /// The run's date. Read on its own, ahead of the rest of the run, because matching a sample folder
+    /// to its library needs it before the run can be built.
+    /// </summary>
+    public static DateOnly? RunDate(string runPath, string runId) =>
+        RunDate(LoadXml(runPath, "RunInfo.xml"), runId);
+
+    // The run folder name opens with the run date, which is why it is the fallback: it is the one
+    // place the date is guaranteed to exist even when no metadata file survived.
+    private static DateOnly? RunDate(XDocument? runInfo, string runId) =>
+        MmciSourceValues.Date(Element(runInfo, "Date"))
+            ?? MmciSourceValues.ShortDate(Element(runInfo, "Date"))
+            ?? MmciSourceValues.ShortDate(RunIdDatePart(runId));
 
     /// <summary>
     /// Clusters the run passed through the chastity filter, as an absolute count.
@@ -121,36 +123,6 @@ internal static class MmciRunMetadataReader
     /// </summary>
     private static string? NoErrorToNull(string? raw) =>
         string.Equals(raw, "None", StringComparison.OrdinalIgnoreCase) ? null : raw;
-
-    /// <summary>
-    /// The run's read structure, in order. This is what makes "how many read files should a sample
-    /// have" derivable instead of assumed — a large minority of these runs are single-read.
-    /// </summary>
-    private static IReadOnlyList<ReadDefinition> Reads(XDocument? runInfo)
-    {
-        if (runInfo is null)
-        {
-            return [];
-        }
-
-        var reads = new List<ReadDefinition>();
-        foreach (var element in runInfo.Descendants("Read"))
-        {
-            if (Int(Attribute(element, "NumCycles")) is not { } numCycles)
-            {
-                continue;
-            }
-
-            var isIndexed = string.Equals(Attribute(element, "IsIndexedRead"), "Y", StringComparison.OrdinalIgnoreCase);
-            var read = ReadDefinition.Create(numCycles, isIndexed);
-            if (!read.IsError)
-            {
-                reads.Add(read.Value);
-            }
-        }
-
-        return reads;
-    }
 
     /// <summary>
     /// The share of bases the run called with a Phred score of at least 30, as the control software's
