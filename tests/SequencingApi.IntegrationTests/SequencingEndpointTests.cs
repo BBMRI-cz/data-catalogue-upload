@@ -8,11 +8,12 @@ using Xunit;
 namespace SequencingApi.IntegrationTests;
 
 /// <summary>
-/// The read side over HTTP, against the real query, repositories and mapper on in-memory SQLite —
-/// the tree is ingested first, so what is served is what was actually stored rather than what a fake
-/// was told to hand back.
+/// The read side over HTTP, against the real ingest, repositories, reader and mappers on SQLite. The
+/// host ingests <see cref="SequencingFixtures.Corpus"/> through the held data source first, so what is
+/// served is what was actually stored, and the expected values come from aggregates built here rather
+/// than from the MMCI reader.
 /// </summary>
-public sealed class SequencingEndpointTests : IClassFixture<IngestedSequencingHost>
+public sealed class SequencingEndpointTests : IClassFixture<HeldCorpusHost>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -21,116 +22,186 @@ public sealed class SequencingEndpointTests : IClassFixture<IngestedSequencingHo
 
     private readonly HttpClient _client;
 
-    public SequencingEndpointTests(IngestedSequencingHost host) => _client = host.Client;
+    public SequencingEndpointTests(HeldCorpusHost host) => _client = host.Client;
 
     [Fact]
-    public async Task ServesEverythingHeldForAPredictiveNumber()
+    public async Task GroupsTheRunSamplesByPseudonymOneSampleEachOrderedByRun()
     {
-        // 4-21 is p0001 in the mapping table: the pseudonymized id names the sample folder, the real
-        // one is what the patient API knows and therefore what the uploader asks with.
-        var body = await Get("/sequencing?predictive_number=4-21");
+        // 2029/5678 and 5678-29 are one number written two ways, so both pseudonyms are its samples.
+        var body = await Get("/sequencing?predictive_number=2029/5678");
 
-        Assert.Equal("4-21", body.PredictiveNumber);
-        var sample = Assert.Single(body.Samples);
-        Assert.Equal("p0001", sample.SampleId);
-        Assert.Equal("mmci_predictive", sample.IdScheme);
+        Assert.Equal("2029/5678", body.PredictiveNumber);
+        Assert.Equal(["p0001", "p0002"], body.Samples.Select(sample => sample.PseudonymizedPredictiveNumber));
 
-        // Sequenced three times - the resequencing the fixture tree exists to cover.
-        Assert.Equal(3, sample.Runs.Count);
-
-        var analysed = Assert.Single(sample.Runs, run => run.RunId == "240104_M02340_0399_LCBRW");
-
-        // Run metadata is joined in from the run aggregate, which the sample references by id only.
-        Assert.Equal(new DateOnly(2024, 1, 4), analysed.RunDate);
-        Assert.Equal("Illumina", analysed.Platform);
-        Assert.Equal("M02340", analysed.InstrumentId);
-
-        // The panel is resolved in place of a bare id, genes and all.
-        Assert.Equal("hypercap-mop-20240101", analysed.LibraryPreparation!.Panel!.PanelId);
-        Assert.Equal(["BRCA1", "BRCA2", "TP53"], analysed.LibraryPreparation.Panel.Genes);
-
-        Assert.Equal(2, analysed.Files.Count(file => file.Role == "fastq"));
-
-        var analysis = Assert.Single(analysed.Analyses);
-        Assert.Equal("NextGENe", analysis.PipelineName);
-        // 640,32 as the coverage report states it — the fractional depth survives the round trip
-        // through PostgreSQL and the wire, rather than being rounded on the way in.
-        Assert.Equal(640.32, analysis.Quality!.MedianReadDepth!.Value, precision: 2);
-    }
-
-    /// <summary>
-    /// Every run is served, MammaPrint included, together with what a consumer needs to tell the kinds
-    /// apart: the subtype folder the run was filed under and the operator's experiment name.
-    /// </summary>
-    [Fact]
-    public async Task ServesEachRunsSourceClassAndExperimentName()
-    {
-        var runs = Assert.Single((await Get("/sequencing?predictive_number=4-21")).Samples).Runs;
-
-        var analysed = Assert.Single(runs, run => run.RunId == "240104_M02340_0399_LCBRW");
-        Assert.Equal("complete-runs", analysed.SourceClass);
-        Assert.Equal("HyperCap-EP-240103", analysed.ExperimentName);
-
-        var nextSeq = Assert.Single(runs, run => run.RunId == "240102_NB552710_0064_AHG7L");
-        Assert.Equal("nextseq", nextSeq.SourceClass);
-
-        // A MammaPrint run filed under complete-runs: only its experiment name gives it away.
-        var mammaPrint = Assert.Single(runs, run => run.RunId == "240430_M02340_0412_ABCDE");
-        Assert.Equal("MP_18_2024", mammaPrint.ExperimentName);
-    }
-
-    /// <summary>
-    /// The run's cluster statistics reach the wire, and the two instrument families' incompatible
-    /// spellings of "clusters passing filter" stay in their own fields: MiSeq states an absolute
-    /// count in <c>GenerateFASTQRunStatistics.xml</c>, NextSeq a percentage in
-    /// <c>RunCompletionStatus.xml</c>. Sharing a field would make 87 read as 87 clusters.
-    /// </summary>
-    [Fact]
-    public async Task ServesTheRunClusterStatisticsPerInstrumentFamily()
-    {
-        var body = await Get("/sequencing?predictive_number=4-21");
-        var runs = body.Samples.SelectMany(sample => sample.Runs).ToList();
-
-        var miseq = Assert.Single(runs, run => run.RunId == "240104_M02340_0399_LCBRW");
-        Assert.Equal(26_901_812L, miseq.ClusterCountPassingFilter);
-        Assert.Null(miseq.PercentageClustersPassingFilter);
-
-        var nextseq = Assert.Single(runs, run => run.RunId == "240102_NB552710_0064_AHG7L");
-        Assert.Equal(87.14986, nextseq.PercentageClustersPassingFilter!.Value, precision: 5);
-        Assert.Equal(233.356873, nextseq.ClusterDensity!.Value, precision: 6);
-        Assert.Equal(112.832085, nextseq.EstimatedYield!.Value, precision: 6);
-        Assert.Equal("CompletedAsPlanned", nextseq.CompletionStatus);
-        Assert.Null(nextseq.ClusterCountPassingFilter);
-
-        // "None" is the control software's way of saying nothing went wrong, not a description.
-        Assert.Null(nextseq.ErrorDescription);
-    }
-
-    [Fact]
-    public async Task WritesMultiWordEnumsAsSnakeCase()
-    {
-        // The wire vocabulary has to match the property naming policy, or a consumer reading
-        // snake_case fields would meet "variantcalling" among them.
-        var body = await Get("/sequencing?predictive_number=4-21");
-
-        var analysis = body.Samples
-            .SelectMany(sample => sample.Runs)
-            .SelectMany(run => run.Analyses)
-            .First();
-
-        Assert.Equal("variant_calling", analysis.AnalysisType);
+        var p0001 = body.Samples[0];
+        Assert.Equal(
+            [SequencingFixtures.NextSeqRunId, SequencingFixtures.MiSeqRunId],
+            p0001.RunSamples.Select(runSample => runSample.RunId));
+        Assert.Equal([SequencingFixtures.NextSeqRunId], body.Samples[1].RunSamples.Select(runSample => runSample.RunId));
     }
 
     [Theory]
-    [InlineData("2021%2F4")]
-    [InlineData("2021_4_DNA")]
-    public async Task FindsTheSampleWhateverFormThePredictiveNumberIsAskedIn(string predictiveNumber)
+    [InlineData("2029%2F5678")]     // the biobank
+    [InlineData("2029_5678_DNA")]   // a NextSeq sample sheet
+    [InlineData("5678-29")]         // an older MiSeq sample sheet
+    [InlineData("29-5678")]
+    public async Task FindsTheNumberWhateverFormItIsAskedIn(string predictiveNumber)
     {
-        // The mapping table holds 4-21; the patient API writes the same number as 2021/4, and that is
-        // the form the uploader asks with.
         var body = await Get("/sequencing?predictive_number=" + predictiveNumber);
 
-        Assert.Equal("p0001", Assert.Single(body.Samples).SampleId);
+        Assert.Equal(["p0001", "p0002"], body.Samples.Select(sample => sample.PseudonymizedPredictiveNumber));
+    }
+
+    [Fact]
+    public async Task FindsANumberWithNoNormalizedFormVerbatim()
+    {
+        var body = await Get("/sequencing?predictive_number=ST12-23");
+
+        var sample = Assert.Single(body.Samples);
+        Assert.Equal("p0003", sample.PseudonymizedPredictiveNumber);
+        Assert.Equal([SequencingFixtures.MiSeqRunId], sample.RunSamples.Select(runSample => runSample.RunId));
+    }
+
+    [Fact]
+    public async Task ServesTheRunsOwnMetadataBesideEachRunSample()
+    {
+        var runSamples = (await Get("/sequencing?predictive_number=2029/5678")).Samples[0].RunSamples;
+
+        var miSeq = Assert.Single(runSamples, runSample => runSample.RunId == SequencingFixtures.MiSeqRunId);
+        Assert.Equal(new DateOnly(2024, 1, 4), miSeq.RunDate);
+        Assert.Equal("Illumina", miSeq.Platform);
+        Assert.Equal("M02340", miSeq.InstrumentId);
+        Assert.Equal("000000000-LCBRW", miSeq.FlowcellId);
+        Assert.Equal(1, miSeq.LaneCount);
+        Assert.Equal("complete-runs", miSeq.SourceClass);
+        Assert.Equal("HyperCap-EP-240103", miSeq.ExperimentName);
+        Assert.Equal(94.7, miSeq.PercentageQ30);
+        Assert.Equal(26_901_812L, miSeq.ClusterCountPassingFilter);
+        Assert.Null(miSeq.PercentageClustersPassingFilter);
+
+        // The lane count is the run's own, not counted from a sample's files.
+        var nextSeq = Assert.Single(runSamples, runSample => runSample.RunId == SequencingFixtures.NextSeqRunId);
+        Assert.Equal(4, nextSeq.LaneCount);
+        Assert.Equal(87.14986, nextSeq.PercentageClustersPassingFilter);
+        Assert.Equal(233.356873, nextSeq.ClusterDensity);
+        Assert.Equal(112.832085, nextSeq.EstimatedYield);
+        Assert.Equal("CompletedAsPlanned", nextSeq.CompletionStatus);
+        Assert.Equal("Flowcell temperature out of range", nextSeq.ErrorDescription);
+    }
+
+    [Fact]
+    public async Task ServesTheLinkedLibraryWithItsGenes()
+    {
+        var runSamples = (await Get("/sequencing?predictive_number=2029/5678")).Samples[0].RunSamples;
+
+        var library = Assert.Single(runSamples, runSample => runSample.RunId == SequencingFixtures.MiSeqRunId).Library;
+
+        Assert.NotNull(library);
+        Assert.Equal(250, library!.InputAmount);
+        Assert.Equal("KAPA HyperPlus", library.LibraryPrepKit);
+        Assert.False(library.PcrFree);
+        Assert.Equal("KAPA HyperCap", library.TargetEnrichmentKit);
+        Assert.True(library.UmiPresent);
+        Assert.Equal(350, library.IntendedInsertSize);
+        Assert.Equal(151, library.IntendedReadLength);
+
+        // The star is the table's, and the uploader reads it to place the gene.
+        Assert.Equal(["BRCA1*", "BRCA2", "TP53"], library.Genes);
+    }
+
+    [Fact]
+    public async Task ARunSampleWithNoLibraryOrAnUnstoredOneIsServedNone()
+    {
+        var body = await Get("/sequencing?predictive_number=2029/5678");
+
+        var unlinked = Assert.Single(body.Samples[0].RunSamples, runSample => runSample.RunId == SequencingFixtures.NextSeqRunId);
+        Assert.Null(unlinked.Library);
+
+        // Linked by id to a library the source did not hold - legal, since there is no foreign key.
+        var dangling = Assert.Single(body.Samples[1].RunSamples);
+        Assert.Null(dangling.Library);
+    }
+
+    [Fact]
+    public async Task ServesTheAnalysisWithItsFileRolesEachOnceAndItsQuality()
+    {
+        var runSamples = (await Get("/sequencing?predictive_number=2029/5678")).Samples[0].RunSamples;
+
+        var analysis = Assert.Single(runSamples, runSample => runSample.RunId == SequencingFixtures.MiSeqRunId).Analysis;
+
+        Assert.NotNull(analysis);
+
+        Assert.Equal("NextGENe", analysis!.PipelineName);
+        Assert.Equal("GRCh37", analysis.ReferenceGenome);
+        Assert.Equal(["bam", "bam_index", "vcf_filtered"], analysis.FileRoles);
+        Assert.Equal(640.32, analysis.Quality!.MedianReadDepth);
+        Assert.Equal(151, analysis.Quality.ObservedReadLength);
+    }
+
+    [Fact]
+    public async Task ARunSampleHasAtMostOneAnalysis()
+    {
+        var body = await Get("/sequencing?predictive_number=2029/5678");
+
+        var notAnalysed = Assert.Single(body.Samples[0].RunSamples, runSample => runSample.RunId == SequencingFixtures.NextSeqRunId);
+        Assert.Null(notAnalysed.Analysis);
+
+        // An analysis that reported no quality and no outputs is still the one analysis.
+        var bare = Assert.Single(body.Samples[1].RunSamples).Analysis;
+        Assert.NotNull(bare);
+        Assert.Equal("NextGENe", bare!.PipelineName);
+        Assert.Empty(bare.FileRoles);
+        Assert.Null(bare.Quality);
+    }
+
+    [Fact]
+    public async Task NoneOfTheRemovedFieldsIsServed()
+    {
+        using var response = await _client.GetAsync("/sequencing?predictive_number=2029/5678");
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        var served = PropertyNames(document.RootElement).ToHashSet(StringComparer.Ordinal);
+
+        // Checked on the wire rather than on the response records, which would not show a key the
+        // serializer added.
+        string[] removed =
+        [
+            "id_scheme", "instrument_model", "assay", "workflow", "sample_index", "sample_type", "files",
+            "analysis_type", "panel_id", "name", "abbreviation", "vendor", "catalogue_code",
+            "target_regions_ref", "run_number", "chemistry", "reagent_kit", "reads",
+
+            // #152's names, renamed to the model's: the pseudonym, the run-samples, the library with its
+            // genes on it, and the one analysis.
+            "sample_id", "runs", "library_preparation", "panel", "analyses",
+        ];
+        Assert.All(removed, field => Assert.DoesNotContain(field, served));
+
+        // ...while the ones the uploader reads are all there.
+        Assert.Contains("pseudonymized_predictive_number", served);
+        Assert.Contains("run_samples", served);
+        Assert.Contains("lane_count", served);
+        Assert.Contains("library", served);
+        Assert.Contains("genes", served);
+        Assert.Contains("analysis", served);
+        Assert.Contains("file_roles", served);
+    }
+
+    [Fact]
+    public async Task ARunSampleWithNoMappingEntryIsNeverServed()
+    {
+        // p0009 is stored - /summary counts it - but no number reaches it, not even its own pseudonym.
+        var body = await Get("/sequencing?predictive_number=p0009");
+
+        Assert.Empty(body.Samples);
+    }
+
+    [Fact]
+    public async Task AMappingEntryWithNoSampleFolderIsAnEmptyAnswer()
+    {
+        var body = await Get("/sequencing?predictive_number=2030/1");
+
+        Assert.Empty(body.Samples);
     }
 
     [Fact]
@@ -159,15 +230,21 @@ public sealed class SequencingEndpointTests : IClassFixture<IngestedSequencingHo
     [Fact]
     public async Task ServesTheCorpusSummary()
     {
-        using var response = await _client.GetAsync("/summary");
+        var summary = await _client.GetFromJsonAsync<SummaryResponse>("/summary", JsonOptions);
 
-        response.EnsureSuccessStatusCode();
-        var summary = await response.Content.ReadFromJsonAsync<SummaryResponse>(JsonOptions, default);
-
-        Assert.Equal(4, summary!.SampleCount);
-        Assert.Equal(3, summary.RunCount);
-        Assert.Equal(2, summary.PanelCount);
-        Assert.Equal(1, summary.ResequencedSampleCount);   // p0001, in three runs
+        Assert.Equal(
+            new SummaryResponse(
+                SampleCount: 4,                     // p0001, p0002, p0003, p0009 - the unmapped one too
+                SamplesWithAnalysis: 2,             // p0001, p0002
+                ResequencedSampleCount: 1,          // p0001, in both runs
+                RunSampleCount: 5,
+                RunCount: 2,
+                LibraryCount: 1,
+                SamplesWithUnresolvedLibrary: 2,    // p0003 has none; p0002's is not stored
+                MappingEntryCount: 4,               // p0004 included, though no folder carries it
+                FirstRunDate: new DateOnly(2024, 1, 2),
+                LastRunDate: new DateOnly(2024, 1, 4)),
+            summary);
     }
 
     private async Task<SequencingResponse> Get(string path)
@@ -177,14 +254,21 @@ public sealed class SequencingEndpointTests : IClassFixture<IngestedSequencingHo
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<SequencingResponse>(JsonOptions, default))!;
     }
+
+    private static IEnumerable<string> PropertyNames(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject()
+            .SelectMany(property => PropertyNames(property.Value).Prepend(property.Name)),
+        JsonValueKind.Array => element.EnumerateArray().SelectMany(PropertyNames),
+        _ => [],
+    };
 }
 
 /// <summary>
-/// One host with the <c>TestData</c> tree already ingested, shared by the whole test class.
-/// Ingestion is idempotent and these tests only read, so re-walking the source tree per test would
-/// cost time and prove nothing.
+/// One host with <see cref="SequencingFixtures.Corpus"/> already ingested, shared by the whole test
+/// class. These tests only read, so ingesting per test would cost time and prove nothing.
 /// </summary>
-public sealed class IngestedSequencingHost : IAsyncLifetime
+public sealed class HeldCorpusHost : IAsyncLifetime
 {
     private readonly TempSqliteFile _database = new();
     private WebApplicationFactory<Program>? _rootFactory;
@@ -194,10 +278,12 @@ public sealed class IngestedSequencingHost : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _rootFactory = new WebApplicationFactory<Program>();
-        Client = SqliteWebHost.Configure(_rootFactory, _database.Path).CreateClient();
+        var source = new HeldSequencingDataSource(records: SequencingFixtures.Corpus());
+        Client = SqliteWebHost.Configure(_rootFactory, _database.Path, source: source).CreateClient();
 
         var ingest = await AdminIngest.IngestAndWaitAsync(Client);
         Assert.Null(ingest.Failure);
+        Assert.Equal(0, ingest.ErrorCount);
     }
 
     public Task DisposeAsync()
