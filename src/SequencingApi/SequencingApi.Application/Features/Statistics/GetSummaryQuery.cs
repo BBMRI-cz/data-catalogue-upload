@@ -30,13 +30,13 @@ internal sealed class GetSummaryQueryHandler : IQueryHandler<GetSummaryQuery, Er
         // persistence concern and this is the answer the API serves, so the two are free to diverge.
         return new GetSummaryQueryResult(
             summary.SampleCount,
-            summary.SamplesWithReads,
             summary.SamplesWithAnalysis,
             summary.ResequencedSampleCount,
             summary.RunSampleCount,
             summary.RunCount,
-            summary.PanelCount,
-            summary.SamplesWithUnresolvedPanel,
+            summary.LibraryCount,
+            summary.SamplesWithUnresolvedLibrary,
+            summary.MappingEntryCount,
             summary.FirstRunDate,
             summary.LastRunDate);
     }

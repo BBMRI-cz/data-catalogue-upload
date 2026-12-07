@@ -16,13 +16,13 @@ internal static class SummaryResponseMapper
 {
     public static SummaryResponse ToResponse(GetSummaryQueryResult summary) => new(
         summary.SampleCount,
-        summary.SamplesWithReads,
         summary.SamplesWithAnalysis,
         summary.ResequencedSampleCount,
         summary.RunSampleCount,
         summary.RunCount,
-        summary.PanelCount,
-        summary.SamplesWithUnresolvedPanel,
+        summary.LibraryCount,
+        summary.SamplesWithUnresolvedLibrary,
+        summary.MappingEntryCount,
         summary.FirstRunDate,
         summary.LastRunDate);
 }

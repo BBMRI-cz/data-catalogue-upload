@@ -15,13 +15,13 @@ public sealed class GetSummaryQueryHandlerTests
     // Every value distinct, so swapping any two fields fails rather than coincidentally matching.
     private static readonly SequencingSummary Summary = new(
         SampleCount: 1,
-        SamplesWithReads: 2,
-        SamplesWithAnalysis: 3,
-        ResequencedSampleCount: 4,
-        RunSampleCount: 5,
-        RunCount: 6,
-        PanelCount: 7,
-        SamplesWithUnresolvedPanel: 8,
+        SamplesWithAnalysis: 2,
+        ResequencedSampleCount: 3,
+        RunSampleCount: 4,
+        RunCount: 5,
+        LibraryCount: 6,
+        SamplesWithUnresolvedLibrary: 7,
+        MappingEntryCount: 8,
         FirstRunDate: new DateOnly(2024, 1, 4),
         LastRunDate: new DateOnly(2025, 6, 30));
 
