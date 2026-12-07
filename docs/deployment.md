@@ -127,6 +127,34 @@ As for the biobank, the `POST` only starts the ingest and the `GET` reports it. 
 walks the whole run tree and takes a while on the first pass. If `running` stays `true` for hours,
 see section 10.
 
+### Redeploying after the sequencing data model changed
+
+**Run `POST /admin/ingest` right after deploying, and let it finish before the uploader's next sync.**
+The migration that moved sequencing_api to the run-owned model (#154) keeps no sequencing data: it
+empties the run tables and creates `library` and `predictive_mapping` empty, because the next ingest
+refills everything from the source. Until that ingest has run, `GET /sequencing` answers every
+predictive number with an empty `samples`, and a sync that ran in that window would delete every
+published sequencing row as withdrawn.
+
+**Deploy the uploader in the same window.** The same change renamed the `GET /sequencing` fields to
+the model's names (`pseudonymized_predictive_number`, `run_samples`, `library` with its `genes`, and a
+single `analysis`). An uploader from before it reads the new response - and a new uploader the old
+response - as a number with no run-samples, which deletes the published rows just the same.
+
+The uploader syncs on Mon/Wed/Fri at 02:00 UTC (section 8), so deploy both and ingest outside that
+slot:
+
+```bash
+docker compose -f compose.sequencing.yml up -d --build
+curl -X POST http://127.0.0.1:8002/admin/ingest
+curl -s http://127.0.0.1:8002/admin/ingest   # repeat until "running": false, then check last_run
+docker compose -f compose.uploader.yml up -d --build   # on the uploader's host
+```
+
+The last run's `ingested_runs`, `ingested_run_samples`, `ingested_libraries` and
+`ingested_mapping_entries` should all be well above zero. Earlier `ingest_run` rows are kept, with
+the last three counts at zero, since they were not recorded then.
+
 ## 5. The uploader stack
 
 Put this wherever you like. If the machines are split, the sequencing machine is the better host: the

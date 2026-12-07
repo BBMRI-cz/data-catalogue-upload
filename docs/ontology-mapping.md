@@ -88,14 +88,14 @@ A field is a catalogue table and column as EMX2 spells them in a GraphQL mutatio
 | `Biospecimens.storageConditions` | the material code | sample `material_type` | `{sampleType, label}` |
 | `Biospecimens.managingBiobank` | the biobank code (`MOU`, `BBM`) | the patient's `biobank` | none |
 | `Biospecimens.availability` | `Depleted` or `Available`, computed | sample `available_samples_no` | none |
-| `SamplePreparation.libraryPreparationKit` | the kit name (`KAPA HyperPlus Kit`) | sequencing run's `library_preparation.library_prep_kit` | none |
-| `SamplePreparation.targetEnrichmentKit` | the kit name (`KAPA HyperCap`) | sequencing run's `library_preparation.target_enrichment_kit` | none |
-| `SamplePreparation.fullySequencedGenes` | each starred gene symbol, star and all (`BRCA1*`) | sequencing run's `library_preparation.panel.genes` | none |
-| `SamplePreparation.partiallySequencedGenes` | each unstarred gene symbol (`TP53`) | sequencing run's `library_preparation.panel.genes` | none |
+| `SamplePreparation.libraryPreparationKit` | the kit name (`KAPA HyperPlus Kit`) | run-sample's `library.library_prep_kit` | none |
+| `SamplePreparation.targetEnrichmentKit` | the kit name (`KAPA HyperCap`) | run-sample's `library.target_enrichment_kit` | none |
+| `SamplePreparation.fullySequencedGenes` | each starred gene symbol, star and all (`BRCA1*`) | run-sample's `library.genes` | none |
+| `SamplePreparation.partiallySequencedGenes` | each unstarred gene symbol (`TP53`) | run-sample's `library.genes` | none |
 | `Sequencing.sequencingPlatform` | the platform (`Illumina`) | sequencing run's `platform` | none |
-| `Sequencing.sequencingInstrumentModel` | the instrument serial (`NB552710`), not the served model | sequencing run's `instrument_id` | none |
+| `Sequencing.sequencingInstrumentModel` | the instrument serial (`NB552710`); its prefix tells the model | sequencing run's `instrument_id` | none |
 | `Sequencing.sequencingMethod` | `Illumina Sequencing`, a constant | computed (`SequencingMapping.SequencingMethod`) | none |
-| `Analysis.dataFormatsStored` | each file role (`vcf_filtered`, `bam_index`) | analysis `files[].role` | none |
+| `Analysis.dataFormatsStored` | each file role (`vcf_filtered`, `bam_index`) | analysis `file_roles` | none |
 | `Analysis.referenceGenomeUsed` | the pipeline's alias (`hg19`, `GRCh37`) | analysis `reference_genome` | none |
 
 **The material code's context** (`TermContext.Material`) is the biobank's sample type (`tissue`,

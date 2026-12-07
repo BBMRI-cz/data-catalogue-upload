@@ -13,7 +13,7 @@ tests/
 ├── BiobankApi.UnitTests             DomainModelsTests (aggregates/factories), BiobankExtractionSchemaTests (the embedded target schema loads; a broken one throws)
 ├── BiobankApi.IntegrationTests      ApiTests, AdminEndpointTests, ExtractionSchemaEndpointTests, ExtractionSchemaPinTests, ExtractionPatientSourceTests (MMCI's extraction file through the engine-backed source over the recorded exports and inline ones: every patient's header, samples and specimens, value cleaning, birth-month spellings, malformed and refused records; a patient's weekly exports folded under accumulate, a repeated patient id refused under once, and the consent rule under both; the extraction report it carries), ExportSourceSelectionTests (the host registers the engine-backed source; no BIOBANK_EXTRACTION_FILE fails startup; ingests through the host), ExtractionGapsEndpointTests (an engine ingest, then the gap list and the hash; 404 before one), ScheduledIngestTests, IngestRunRepositoryTests, IngestRunMapperTests (the run log's rows: each gap at its position, read back in position order), IngestStatusResponseMapperTests, ExtractionGapsResponseMapperTests, RepositoryTests, MapperTests, MigrationTests
 ├── SequencingApi.UnitTests          DomainModelsTests, NormalizationTests (aggregates/factories), Mmci*Tests (pure source parsers)
-├── SequencingApi.IntegrationTests   ApiTests, SequencingEndpointTests, AdminEndpointTests, ScheduledIngestTests, IngestRunRepositoryTests, IngestStatusResponseMapperTests, RepositoryTests, MapperTests, StatsReaderTests, MmciSequencingDataSourceTests, IngestEndToEndTests, MigrationTests
+├── SequencingApi.IntegrationTests   ApiTests, SequencingEndpointTests (a held corpus saved through the real repositories, read back over GET /sequencing and /summary), SummaryEndpointTests (an empty database, an undated run), MapperTests (every stored field, the unserved ones included), IsolatedSaveTests (a bad record isolated, cancellation propagated), AdminEndpointTests, ScheduledIngestTests, IngestRunRepositoryTests, IngestStatusResponseMapperTests, SummaryResponseMapperTests, MmciSequencingDataSourceTests, IngestEndToEndTests, MigrationTests
 ├── Uploader.UnitTests               FingerprintSyncPlannerTests, FingerprintTests, CataloguePatientMapperTests, CatalogueSampleMapperTests, CatalogueSequencingMapperTests, UploaderMapperTests, UploaderMapperFieldParityTests, BiobankMappingTests, SequencingMappingTests, RunCatalogueSyncHandlerTests, TermResolutionTests, UnmappedListTests, RuleMappingTableTests
 ├── Uploader.IntegrationTests        Emx2CatalogueGatewayTests, SyncStateRepositoryTests, SyncStateMappersTests, SyncRunRepositoryTests, UnmappedValueRepositoryTests, MigrationTests, AdminSyncEndpointTests, AdminOntologyEndpointTests, ScheduledSyncTests, SyncStatusResponseMapperTests, UnmappedValuesResponseMapperTests, BiobankFetchTests, BiobankContractParityTests, SequencingFetchTests, SequencingContractParityTests
 └── ExtractionEngine.UnitTests       TargetSchemaTests (the target schema parser: every type, key and load error, from inline JSON), ExtractorTests (the entry point over inline extraction files and XML files in a throwaway DataDirectory: decoding, selection, record errors, run-stopping errors), ChildTableTests (child tables at the entry point: read under their parent, parent keys filled, a child's failure fails its top-level record), RepeatsTests (repeats at the entry point: once refuses a key read twice with one error and none of its copies, accumulate returns every copy, the result says which), ExtractionFileCheckTests (the entry point's load checks, each against its own small target schema: the JSON Schema's shape, source, decision and repeats, and repeats only on a top-level table; the target schema's version, tables and columns, required columns, parent keys and null values that fit), GapListTests (the gap list the entry point returns: undecided, found_nothing, no value ever in it), ExtractionFileOnDiskTests (the file port's stand-in), EngineSurfaceTests (only the entry point, its inputs and results, the file port and the target schema are public), EngineDependencyTests (ErrorOr and JsonSchema.Net are its only dependencies)
@@ -140,10 +140,13 @@ logic (domain <-> EF entity) in `MapperTests` where it needs no engine - and pin
 SQLite returns rows in the order they went in, so restoring an ordered child collection by its `Position` is
 proven only by a mapper test that feeds the rows out of order (`IngestRunMapperTests`).
 
-**Repositories are per aggregate root** (`SqlPatientRepository`, `SqlSampleRepository`,
-`SqlSequencingRunRepository`, `SqlPanelRepository`), so each gets its own round-trip test. Cover the
-idempotent re-save as well as the happy path: these repositories delete-then-insert, and a broken cascade only
-shows up as duplicate children on the *second* save.
+**Repositories are per aggregate root** (`SqlPatientRepository`, `SqlSequencingRunRepository`,
+`SqlLibraryRepository`, `SqlPredictiveMappingRepository`). biobank_api's gets its own round-trip test. Cover
+the idempotent re-save as well as the happy path: these repositories delete-then-insert, and a broken cascade
+only shows up as duplicate children on the *second* save. sequencing_api's are write-only - every read goes
+through `ISequencingReader` or `ISequencingStatsReader` - so they are tested through the readers:
+`SequencingEndpointTests` saves a held corpus through `POST /admin/ingest` and the real repositories, and reads
+it back over HTTP; `MapperTests` pins the fields nothing serves, and `IsolatedSaveTests` the shared save loop.
 
 **Source adapters get both.** The pure parsers (`MmciSourceValuesTests`, `MmciSampleSheetReaderTests`,
 `MmciNextGeneStatsReaderTests`, `MmciPanelMatcherTests`, `MmciMappingTableReaderTests`,
@@ -152,8 +155,8 @@ content rather than paths. `MmciSequencingDataSourceTests` is an **integration**
 source tree committed at `tests/SequencingApi.IntegrationTests/TestData/` (copied to the test output by a
 csproj `Content` glob, as BiobankApi's `TestData/Exports` is). That fixture deliberately encodes the
 source's hazards - a run filed under two subtypes, a sample sequenced in three runs, a sample folder with
-no reads, an orphan folder absent from the sample sheet, a single-read run, and two libraries-table
-versions with differing columns - so read its `README.md` before changing it. Identifiers in it are
+no reads, an orphan folder absent from the sample sheet, a sheet listing a sample twice, and two
+libraries-table versions with differing columns - so read its `README.md` before changing it. Identifiers in it are
 shortened because the real ones exceed Windows' 260-character path limit once copied under `bin/`.
 
 `IngestEndToEndTests` runs the whole pipeline over that tree through `POST /admin/ingest` with the real
@@ -171,13 +174,16 @@ read-side tests ingest **once** via an `IngestedSequencingHost` class fixture, s
 and they only read afterwards. Assert HTTP status codes there, not just bodies: `200` + empty vs `404` vs `400` is
 the actual contract with the uploader's gateway.
 
-`SequencingApi.IntegrationTests` shares one fixture file, `SequencingFixtures`, across its mapper, repository
-and stats tests. Its aggregates set **every** optional field to a distinct non-default value on purpose:
-mappers are hand-written, so a dropped field is only caught if the fixture would notice it going missing.
+`SequencingApi.IntegrationTests` shares one fixture, `SequencingFixtures.Corpus()`, which
+`HeldSequencingDataSource` hands the ingest in place of the run tree. Its aggregates set **every** optional
+field to a distinct non-default value on purpose: mappers and reader projections are hand-written, so a
+dropped field is only caught if the fixture would notice it going missing - and the endpoint tests assert the
+served values field by field.
 
-Cross-aggregate read models are `*StatsReader`, not repositories, and are tested against the database too -
-their counters are computed by `GROUP BY` on every call, so a test is the only thing between a mis-written
-query and a wrong number (`StatsReaderTests`). Always include the empty-database case.
+Cross-aggregate read models are `*Reader`s, not repositories, and are tested against the database too - their
+counters are computed in SQL on every call, so a test is the only thing between a mis-written query and a
+wrong number (`SequencingEndpointTests` checks the whole `/summary` record against the held corpus, and
+`SummaryEndpointTests` the cases it cannot show). Always include the empty-database case.
 
 ## Integration tests: the admin triggers and the background run
 
@@ -232,8 +238,8 @@ sequencing rows for sequencing.
 `BiobankContractParityTests` and `SequencingContractParityTests` compare the served keys against the DTO
 property names (converted with `JsonNamingPolicy.SnakeCaseLower.ConvertName`) **in both directions** via the
 shared `ContractParity.AssertKeysMatch<T>`, so a rename fails as one missing key plus one orphaned property and
-an added field fails as a key with nowhere to go. A nested response gets one fact per level (root, sample, run,
-library preparation, panel, file, analysis, quality).
+an added field fails as a key with nowhere to go. A nested response gets one fact per level (root, sample, run-sample,
+library, analysis, quality).
 
 Fixtures live in `tests/Uploader.IntegrationTests/TestData/` and are served by `RecordedResponse`, which owns
 the stub factory as well as one accessor per fixture. They are **recorded, not hand-written**: run the source

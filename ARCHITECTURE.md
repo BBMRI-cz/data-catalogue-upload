@@ -102,7 +102,7 @@ flowchart TD
 | Layer | Path | Responsibility |
 |-------|------|----------------|
 | Domain | `src/Uploader/Uploader.Domain/` | The aggregates the planner reads - patient (id, consent), sample (id, patient, sequencing and WSI links) and sequencing (predictive number, owning sample) carry no copy of the catalogue row; WSI and imaging keep their value objects - plus the domain service `FingerprintSyncPlanner`, and the `Fingerprint` value object (SHA-256 over JSON) the planner compares. No I/O, no framework dependencies. |
-| Application | `src/Uploader/Uploader.Application/` | CQRS `RunCatalogueSyncCommand` + handler, `Dtos/` + the hand-written mappers (`Mapping/`), and the port interfaces in `Abstractions/`. The biobank and sequencing responses go straight to the EMX2 rows under `Dtos/Catalogue/`: `CataloguePatientMapper`, `CatalogueSampleMapper` and `CatalogueSequencingMapper` build each payload and its thin aggregate, placing values and substituting a pseudonym for every real identifier in one step - see [`docs/pseudonymization.md`](docs/pseudonymization.md). WSI and radiology still map to an aggregate first (`WsiMapper`, `ImagingStudyMapper`). `BiobankMapping` holds the biobank's derived values and `SequencingMapping` the derived FAIR identifiers, the constant sequencing method and the packed quality metrics. A source value becomes an ontology term through the run's `TermResolver` (`Mapping/Ontology/`) - a live term as is, else the `IMappingTable` port, whose stand-in `RuleMappingTable` hands every run `RuleMappingSnapshot` with today's rules - for all 18 ontology fields - the patient's, the sample's (a material code looked up with its sample type and label as context) and the sequencing's (kits, gene symbols with their star, platform, instrument serial, file roles, reference-genome alias) - see [`docs/ontology-mapping.md`](docs/ontology-mapping.md). The handler builds each patient, sample and sequencing payload once per run and fingerprints that same object for the planner, so change detection sees exactly what the catalogue receives. |
+| Application | `src/Uploader/Uploader.Application/` | CQRS `RunCatalogueSyncCommand` + handler, `Dtos/` + the hand-written mappers (`Mapping/`, one folder per source), and the port interfaces in `Abstractions/`. The biobank and sequencing responses go straight to the EMX2 rows under `Dtos/Catalogue/`: `CataloguePatientMapper`, `CatalogueSampleMapper` and `CatalogueSequencingMapper` build each payload and its thin aggregate, placing values and substituting a pseudonym for every real identifier in one step - see [`docs/pseudonymization.md`](docs/pseudonymization.md). WSI and radiology still map to an aggregate first (`WsiMapper`, `ImagingStudyMapper`). `BiobankMapping` holds the biobank's derived values and `SequencingMapping` the derived FAIR identifiers, the constant sequencing method and the packed quality metrics. A source value becomes an ontology term through the run's `TermResolver` (`Mapping/Ontology/`) - a live term as is, else the `IMappingTable` port, whose stand-in `RuleMappingTable` hands every run `RuleMappingSnapshot` with today's rules - for all 18 ontology fields - the patient's, the sample's (a material code looked up with its sample type and label as context) and the sequencing's (kits, gene symbols with their star, platform, instrument serial, file roles, reference-genome alias) - see [`docs/ontology-mapping.md`](docs/ontology-mapping.md). The handler builds each patient, sample and sequencing payload once per run and fingerprints that same object for the planner, so change detection sees exactly what the catalogue receives. |
 | Infrastructure | `src/Uploader/Uploader.Infrastructure/` | Adapters implementing the ports: typed `HttpClient` gateways (`Http/`) and EF Core + repositories (`Persistence/`). |
 | Host | `src/Uploader/Uploader.Host/` | Composition root and Minimal API (`GET /health`, `POST`/`GET /admin/sync`, `GET /admin/ontology/unmapped`), plus `Scheduling/`: the Quartz `SyncJob` and the `SyncRunner` both triggers go through. |
 
@@ -148,6 +148,40 @@ records the extraction file's hash and a gap list - the columns the file has no 
 lines that found nothing - in its run log (`ingest_run_extraction` and its gap rows), served at
 `GET /admin/extraction/gaps`. [`docs/extraction.md`](docs/extraction.md) covers the engine, the target
 schema and the extraction file format.
+
+## The sequencing API's model
+
+sequencing_api stores its data the way MMCI's run tree is organised (#152): by run. Three aggregate
+roots, each with its own repository, reference each other by id only - an indexed column with no
+foreign key:
+
+- `SequencingRunAggregate` owns one `RunSample` per sample folder, keyed within the run by its
+  pseudonymized predictive number. A run-sample carries the text its library was matched from
+  (`LibraryClue`), the matched `LibraryId`, and at most one `Analysis` (pipeline, reference genome,
+  the roles of its outputs, and at most one `QualityMetrics`).
+- `LibraryAggregate` is one row of the libraries table - the preparation settings and the genes -
+  keyed by its name and start date, and stored once however many run-samples use it.
+- `PredictiveMappingAggregate` is one entry of the pseudonymizer's mapping: pseudonym -> real
+  predictive number, with its canonical `year-number` form.
+
+```mermaid
+erDiagram
+    sequencing_run ||--o{ run_sample : "owns (FK, cascade)"
+    run_sample ||--o| analysis : "0..1, keyed like it"
+    analysis ||--o| quality_metrics : "0..1, keyed like it"
+    run_sample }o..o| library : "library_id (index, no FK)"
+    run_sample }o..o| predictive_mapping : "pseudonym (index, no FK)"
+```
+
+A resequenced sample is several run-samples carrying one pseudonym; there is no sample aggregate. Each
+ingest replaces everything: `IngestRecordsCommand` clears the three roots' tables and saves what the
+source read, through `ISequencingRunRepository`, `ILibraryRepository` and
+`IPredictiveMappingRepository`. Reads never load an aggregate: `ISequencingReader` serves
+`GET /sequencing` by joining the mapping entries the number matches (in its canonical form or
+verbatim) to their run-samples, runs and libraries in one query, and `ISequencingStatsReader` computes
+`/summary`. The uploader asks with the biobank's real predictive number and gets
+`samples[] -> run_samples[]` back, one sample per pseudonymized predictive number. [`docs/mmci-ingestion-map.md`](docs/mmci-ingestion-map.md)
+maps every field to the file it comes from.
 
 ## Sync flow
 

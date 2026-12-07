@@ -119,7 +119,7 @@ curl http://localhost:8001/admin/extraction/gaps   # {"source": ..., "file_hash"
 # sequencing API server (http://localhost:8002)
 RUN_MIGRATIONS=true POSTGRES_PORT=5434 dotnet run --project src/SequencingApi/SequencingApi.Web
 curl -X POST http://localhost:8002/admin/ingest
-curl http://localhost:8002/admin/ingest            # {"running": false, "last_run": {"ingested_samples": ..., "error_count": ...}}
+curl http://localhost:8002/admin/ingest            # {"running": false, "last_run": {"ingested_runs": ..., "ingested_run_samples": ..., "error_count": ...}}
 
 # uploader sync service (http://localhost:8003; syncs Mon/Wed/Fri 02:00 UTC, and on demand)
 RUN_MIGRATIONS=true ASPNETCORE_URLS=http://localhost:8003 dotnet run --project src/Uploader/Uploader.Host
