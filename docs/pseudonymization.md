@@ -106,7 +106,7 @@ pseudonymous. `BiobankMapping.ClinicalIdentifier`, handed `mmci_patient_<uuid>`,
 written for this.
 
 **The sequencing chain needs no work.** `SequencingMapping` derives its three identifiers from the
-sequencing API's `samples[].sample_id`, which *is* the run tree's `mmci_predictive_<uuid>` folder
+sequencing API's `samples[].pseudonymized_predictive_number`, which *is* the run tree's `mmci_predictive_<uuid>` folder
 name — renamed in place by the pseudonymizer before the data left for SensitiveCloud. The response
 also echoes the real predictive number at its root; `CatalogueSequencingMapper` drops it, and the
 real number stays the sync state's key.

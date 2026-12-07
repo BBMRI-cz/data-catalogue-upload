@@ -16,9 +16,10 @@ internal static class IngestStatusResponseMapper
         run.StartedAt,
         run.FinishedAt,
         run.Failure,
-        run.IngestedSamples,
         run.IngestedRuns,
-        run.IngestedPanels,
+        run.IngestedRunSamples,
+        run.IngestedLibraries,
+        run.IngestedMappingEntries,
         run.ErrorCount,
         [.. run.Errors.Select(ToResponse)]);
 

@@ -17,24 +17,24 @@ public sealed class SummaryResponseMapperTests
         // Every value distinct, so swapping any two fields fails rather than coincidentally matching.
         var response = SummaryResponseMapper.ToResponse(new GetSummaryQueryResult(
             SampleCount: 1,
-            SamplesWithReads: 2,
-            SamplesWithAnalysis: 3,
-            ResequencedSampleCount: 4,
-            RunSampleCount: 5,
-            RunCount: 6,
-            PanelCount: 7,
-            SamplesWithUnresolvedPanel: 8,
+            SamplesWithAnalysis: 2,
+            ResequencedSampleCount: 3,
+            RunSampleCount: 4,
+            RunCount: 5,
+            LibraryCount: 6,
+            SamplesWithUnresolvedLibrary: 7,
+            MappingEntryCount: 8,
             FirstRunDate: new DateOnly(2024, 1, 4),
             LastRunDate: new DateOnly(2025, 6, 30)));
 
         Assert.Equal(1, response.SampleCount);
-        Assert.Equal(2, response.SamplesWithReads);
-        Assert.Equal(3, response.SamplesWithAnalysis);
-        Assert.Equal(4, response.ResequencedSampleCount);
-        Assert.Equal(5, response.RunSampleCount);
-        Assert.Equal(6, response.RunCount);
-        Assert.Equal(7, response.PanelCount);
-        Assert.Equal(8, response.SamplesWithUnresolvedPanel);
+        Assert.Equal(2, response.SamplesWithAnalysis);
+        Assert.Equal(3, response.ResequencedSampleCount);
+        Assert.Equal(4, response.RunSampleCount);
+        Assert.Equal(5, response.RunCount);
+        Assert.Equal(6, response.LibraryCount);
+        Assert.Equal(7, response.SamplesWithUnresolvedLibrary);
+        Assert.Equal(8, response.MappingEntryCount);
         Assert.Equal(new DateOnly(2024, 1, 4), response.FirstRunDate);
         Assert.Equal(new DateOnly(2025, 6, 30), response.LastRunDate);
     }

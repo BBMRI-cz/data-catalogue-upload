@@ -1,31 +1,30 @@
-using SequencingApi.Domain;
-
 namespace SequencingApi.Infrastructure.Persistence.Entities;
 
-/// <summary>EF Core persistence row for the <c>run_sample</c> table (one sample in one run).</summary>
+/// <summary>
+/// EF Core persistence row for the <c>run_sample</c> table: one sample folder in one run, keyed on
+/// (<see cref="RunId"/>, <see cref="PseudonymizedPredictiveNumber"/>).
+/// </summary>
 public class RunSampleEntity
 {
-    /// <summary>Surrogate primary key; the business key is (<see cref="SampleExternalId"/>, <see cref="RunId"/>).</summary>
-    public long Id { get; set; }
-
-    public string SampleExternalId { get; set; } = default!;
-
-    /// <summary>
-    /// The run this sample was sequenced in. Indexed but deliberately <b>not</b> a foreign key:
-    /// runs are a separate aggregate root saved independently, so a sample may legitimately be
-    /// stored before its run row exists. Same reasoning for <c>library_preparation.PanelId</c>.
-    /// </summary>
+    /// <summary>The owning run - a foreign key, since the run-sample is part of the run's aggregate.</summary>
     public string RunId { get; set; } = default!;
 
-    public int? SampleIndex { get; set; }
-    public SampleType? SampleType { get; set; }
-    public int? LaneCount { get; set; }
+    /// <summary>
+    /// The sample folder's name. Indexed but deliberately <b>not</b> a foreign key to
+    /// <c>predictive_mapping</c>: mapping entries are their own aggregate, and a folder with no entry
+    /// is still stored.
+    /// </summary>
+    public string PseudonymizedPredictiveNumber { get; set; } = default!;
 
-    /// <summary>How the library was prepared; null when the source did not record it.</summary>
-    public LibraryPreparationEntity? LibraryPreparation { get; set; }
+    /// <summary>Whatever the source wrote about the library, for the matcher; unbounded text.</summary>
+    public string? LibraryClue { get; set; }
 
-    /// <summary>Files produced by sequencing itself; an analysis's own files hang off the analysis.</summary>
-    public List<SequencingFileEntity> Files { get; set; } = [];
+    /// <summary>
+    /// The matched library. Indexed but not a foreign key, for the same reason - libraries are their
+    /// own aggregate, saved independently. Null when nothing matched, which is common.
+    /// </summary>
+    public string? LibraryId { get; set; }
 
-    public List<AnalysisEntity> Analyses { get; set; } = [];
+    /// <summary>The run-sample's analysis; null when it has none.</summary>
+    public AnalysisEntity? Analysis { get; set; }
 }

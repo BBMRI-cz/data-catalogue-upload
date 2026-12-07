@@ -359,50 +359,42 @@ public sealed class TermResolutionTests
     /// A consented patient with one tissue sample, whose predictive number the sequencing API answers
     /// with <paramref name="runs"/>.
     /// </summary>
-    private static FakeSourceDataGateway SequencedSource(bool consent = true, params SequencingRunDto[] runs)
+    private static FakeSourceDataGateway SequencedSource(bool consent = true, params RunSampleDto[] runs)
     {
         var source = new FakeSourceDataGateway(
             [Patient("P1", consent: consent, sample: new SampleDto { Type = "tissue", PredictiveNumber = "PRED1" })]);
         source.Sequencing["PRED1"] = new SequencingDto
         {
             PredictiveNumber = "PRED1",
-            Samples = [new SequencingSampleDto { SampleId = "mmci_predictive_p1", Runs = runs }],
+            Samples = [new SequencingSampleDto { PseudonymizedPredictiveNumber = "mmci_predictive_p1", RunSamples = runs }],
         };
         return source;
     }
 
-    private static SequencingRunDto KitRun(string runId, string kit) =>
-        new() { RunId = runId, LibraryPreparation = new LibraryPreparationDto { LibraryPrepKit = kit } };
+    private static RunSampleDto KitRun(string runId, string kit) =>
+        new() { RunId = runId, Library = new LibraryDto { LibraryPrepKit = kit } };
 
     [Fact]
     public async Task TheSequencingsRawValuesReachThePayloadAsTerms()
     {
         var catalogue = new FakeCatalogueGateway();
-        var run = new SequencingRunDto
+        var run = new RunSampleDto
         {
             RunId = "R1",
             Platform = "Illumina",
             InstrumentId = "M02340",
-            LibraryPreparation = new LibraryPreparationDto
+            Library = new LibraryDto
             {
                 LibraryPrepKit = "KAPA HyperPlus",
                 TargetEnrichmentKit = "KAPA HyperCap",
-                Panel = new PanelDto { Genes = ["TP53", "BRCA1*", "BRCA2"] },
+                Genes = ["TP53", "BRCA1*", "BRCA2"],
             },
-            Analyses =
-            [
-                new AnalysisDto
-                {
-                    PipelineName = "NextGENe",
-                    ReferenceGenome = "hg19",
-                    Files =
-                    [
-                        new SequencingFileDto { Role = "vcf_filtered" },
-                        new SequencingFileDto { Role = "bam" },
-                        new SequencingFileDto { Role = "vcf" },
-                    ],
-                },
-            ],
+            Analysis = new AnalysisDto
+            {
+                PipelineName = "NextGENe",
+                ReferenceGenome = "hg19",
+                FileRoles = ["vcf_filtered", "bam", "vcf"],
+            },
         };
 
         var result = await Run(CreateHandler(SequencedSource(runs: run), catalogue));

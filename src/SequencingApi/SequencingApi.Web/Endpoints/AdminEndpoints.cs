@@ -49,16 +49,18 @@ public sealed record IngestStatusResponse(bool Running, IngestRunResponse? LastR
 /// <c>error_count</c> is the length of <c>errors</c> and is not a count of records that failed: the
 /// entries sit at whatever level the problem occurred, and most of them describe records that were
 /// ingested regardless. Read it alongside <c>errors</c>, never as the complement of
-/// <c>ingested_samples</c>.
+/// <c>ingested_run_samples</c>. An ingest recorded before the counts were split by table reads zero
+/// for <c>ingested_run_samples</c>, <c>ingested_libraries</c> and <c>ingested_mapping_entries</c>.
 /// </remarks>
 public sealed record IngestRunResponse(
     string RunId,
     DateTimeOffset StartedAt,
     DateTimeOffset? FinishedAt,
     string? Failure,
-    int IngestedSamples,
     int IngestedRuns,
-    int IngestedPanels,
+    int IngestedRunSamples,
+    int IngestedLibraries,
+    int IngestedMappingEntries,
     int ErrorCount,
     IReadOnlyList<IngestErrorResponse> Errors);
 

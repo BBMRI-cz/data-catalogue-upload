@@ -106,8 +106,8 @@ register it in that service's `DependencyInjection.cs`. Both API services group 
 | Test fake | `Fake<Root>Repository` | aggregates |
 | Read-model port for cross-aggregate projections | `I<Thing>Reader` - **never** `Repository` | flat DTOs |
 
-So biobank has `IPatientRepository`; sequencing has `ISampleRepository`, `ISequencingRunRepository` and
-`IPanelRepository`, plus `ISequencingStatsReader`. The `Reader` suffix is load-bearing: a repository hands
+So biobank has `IPatientRepository`; sequencing has `ISequencingRunRepository`, `ILibraryRepository` and
+`IPredictiveMappingRepository` (write-only: save and delete), plus `ISequencingReader` and `ISequencingStatsReader`. The `Reader` suffix is load-bearing: a repository hands
 back aggregates through the mappers, a reader projects in SQL and never round-trips the domain. Keep the two
 in separate interfaces.
 
@@ -127,21 +127,24 @@ public interface IPatientRepository
 ```
 
 **Saves are idempotent delete-then-insert** keyed on the aggregate's natural id, with the failure of one
-record reported rather than aborting the run (`Save*Async` returns the per-record errors). `SqlSampleRepository`
-and `SqlPatientRepository` also batch, then retry a failed batch one record at a time to isolate the offender;
-the small aggregates (runs, panels) skip batching deliberately.
+record reported rather than aborting the run (`Save*Async` returns the per-record errors). Each sequencing ingest
+replaces everything instead: the handler deletes all three roots' rows, then saves them. `SqlPatientRepository`
+and the three sequencing repositories (through `Persistence/IsolatedSave`) save in batches, then retry a failed
+batch one record at a time to isolate the offender.
 
-**Aggregate roots reference each other by id, never by foreign key.** `run_sample.RunId` and
-`library_preparation.PanelId` are indexed but unconstrained, so a sample can be saved before its run or panel
-exists - a real FK would make ingest order load-bearing.
+**Aggregate roots reference each other by id, never by foreign key.** `run_sample.LibraryId` and
+`run_sample.PseudonymizedPredictiveNumber` are indexed but unconstrained, so a run-sample can be saved before
+its library or mapping entry exists, or without one - a real FK would make ingest order load-bearing. Inside
+one aggregate the keys are real foreign keys (`run_sample.RunId` -> `sequencing_run`, cascading).
 
 **Never flatten a value object into its owner's row.** A 0..1 value object gets its **own table keyed on the
-owner's primary key** - `library_preparation(RunSampleId PK/FK)`, `quality_metrics(AnalysisId PK/FK)`. Sharing
+owner's primary key** - `analysis` and `quality_metrics`, each keyed on its run-sample's `(RunId,
+PseudonymizedPredictiveNumber)`. Sharing
 the owner's key is what enforces one-to-one, and it makes absence an absent row rather than a nullable column
 group that needs a marker to distinguish "not recorded" from "recorded, every field unknown". An **ordered**
-child collection gets rows with an explicit `Position` column (`run_read`), never a JSON blob - order that
-lives in a serialized string is order a query cannot restore. JSON columns are reserved for **scalar** lists
-(`patient.AccessionNumbers`, `panel.Genes`), stored via a `ValueConverter` + `ValueComparer` pair. The one
+child collection gets rows with an explicit `Position` column (biobank_api's `extraction_undecided_column`),
+never a JSON blob - order that lives in a serialized string is order a query cannot restore. JSON columns are
+reserved for **scalar** lists (`patient.AccessionNumbers`, `library.Genes`, `analysis.FileRoles`), stored via a `ValueConverter` + `ValueComparer` pair. The one
 structured exceptions are a run log's error list (`ingest_run.Errors`): written once at the end of an ingest and
 only ever read back whole, so it is a plain text column the repository serializes, not a child table - and an
 unmapped value's context (`unmapped_value.Context`), serialized the same way because it is part of the row's

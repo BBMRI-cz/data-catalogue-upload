@@ -47,8 +47,9 @@ internal static partial class Normalize
     public static string? RunId(string? value) => Upper(value);
 
     /// <summary>
-    /// Canonical <c>year-number</c> form of a predictive number, or null when it has no recognisable
-    /// one. Lookups key on this, so it must be derived identically wherever a number arrives: the
+    /// The normalized predictive number: the canonical <c>year-number</c> form of a predictive number,
+    /// or null when it has no recognisable one. Lookups key on this, so it must be derived identically
+    /// wherever a number arrives: the
     /// biobank writes <c>2029/5678</c>, a NextSeq sample sheet <c>2029_5678_DNA</c>, an older MiSeq
     /// one <c>5678-29</c> or <c>29-5678</c>, and all of them name the same sample.
     /// </summary>
@@ -58,7 +59,7 @@ internal static partial class Normalize
     /// the year is read first, as the pseudonymizer did. Anything else - a control, a free-text label,
     /// an id that is itself a pseudonym - has no key and can only be matched verbatim.
     /// </remarks>
-    public static string? PredictiveKey(string? value)
+    public static string? PredictiveNumber(string? value)
     {
         if (Text(value) is not { } trimmed)
         {

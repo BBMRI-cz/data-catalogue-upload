@@ -5,30 +5,26 @@ namespace SequencingApi.Domain.Runs;
 
 /// <summary>
 /// One sequencing run — a single flowcell processed by a single instrument, carrying the metadata
-/// that applies to every sample multiplexed onto it.
+/// that applies to every sample multiplexed onto it, and owning those samples as
+/// <see cref="RunSamples"/>.
 /// </summary>
 /// <remarks>
-/// Its own aggregate root because a run is shared by roughly a dozen samples: folding this metadata
-/// into each sample would duplicate it thousands of times over the corpus and give re-sequenced
-/// samples several disagreeing copies of the same run. Samples reference a run by
-/// <see cref="SequencingRunId"/> only.
+/// The aggregate root because the source is organised the same way: MMCI's run tree hangs every
+/// sample folder under the run it was sequenced in, so the stored model has the shape of what it is
+/// read from. A sample sequenced in several runs is a run-sample in each, carrying the same
+/// pseudonymized predictive number.
 /// </remarks>
 public sealed class SequencingRunAggregate : AggregateRoot<SequencingRunId>
 {
-    // Internal (not private) so the persistence mapper can reconstitute loaded rows; the public
-    // creation path stays Create. See SequencingApi.Domain InternalsVisibleTo.
-    internal SequencingRunAggregate()
+    // Private, so Create is the only way to make one: nothing reads one back from storage, because
+    // the readers project rows straight into the Application's read models.
+    private SequencingRunAggregate()
     {
     }
 
-    public int? RunNumber { get; init; }
-
-    /// <summary>Instrument family, e.g. the sequencer model the run was performed on.</summary>
-    public string? InstrumentModel { get; init; }
-
     /// <summary>
-    /// The individual machine. A biobank runs more than one instrument of the same model, so stats
-    /// and provenance key on this rather than on <see cref="InstrumentModel"/>.
+    /// The individual machine. A biobank runs more than one instrument of the same model, and the
+    /// serial's prefix is what tells the models apart.
     /// </summary>
     public string? InstrumentId { get; init; }
 
@@ -49,26 +45,15 @@ public sealed class SequencingRunAggregate : AggregateRoot<SequencingRunId>
 
     public string? FlowcellId { get; init; }
 
-    /// <summary>Lanes on the flowcell. Load-bearing: it is half of the expected-FASTQ derivation.</summary>
+    /// <summary>Lanes on the flowcell, as the instrument states them.</summary>
     public int? LaneCount { get; init; }
-
-    /// <summary>The reads the instrument performed, in order. Empty when the source did not state them.</summary>
-    public IReadOnlyList<ReadDefinition> Reads { get; init; } = [];
-
-    public string? Assay { get; init; }
-
-    public string? Workflow { get; init; }
 
     /// <summary>
     /// The operator-entered experiment name. Cleaned of stray whitespace and nothing more — the
-    /// corpus holds a dozen-plus mutually inconsistent spellings, and deciding which panel a given
+    /// corpus holds a dozen-plus mutually inconsistent spellings, and deciding which library a given
     /// spelling means is source-specific matching that belongs in the ingestion adapter.
     /// </summary>
     public string? ExperimentName { get; init; }
-
-    public string? Chemistry { get; init; }
-
-    public string? ReagentKit { get; init; }
 
     /// <summary>
     /// Share of bases the instrument called with high confidence across the whole run, 0-100.
@@ -105,57 +90,32 @@ public sealed class SequencingRunAggregate : AggregateRoot<SequencingRunId>
     public string? ErrorDescription { get; init; }
 
     /// <summary>
-    /// Reads that sequenced the fragment rather than a barcode — one for a single-read run, two for
-    /// a paired-end one.
+    /// The samples this run sequenced, at most one per pseudonymized predictive number. Empty is
+    /// legal: a run can be known without any sample folder having been found in it.
     /// </summary>
-    public int TemplateReadCount => Reads.Count(read => !read.IsIndexedRead);
-
-    /// <summary>
-    /// How many FASTQ files each sample in this run should have: one per template read per lane.
-    /// Null when the lane count is unknown.
-    /// </summary>
-    /// <remarks>
-    /// Derived, never assumed. "Two files per sample" holds only for paired-end single-lane runs;
-    /// single-read runs produce one and multi-lane runs several times more. A sample with fewer
-    /// files than this is missing data, which is only detectable if the expectation is computed
-    /// from what the instrument actually did.
-    /// </remarks>
-    public int? ExpectedFastqFilesPerSample => LaneCount is { } lanes ? TemplateReadCount * lanes : null;
+    public IReadOnlyList<RunSample> RunSamples { get; init; } = [];
 
     public static ErrorOr<SequencingRunAggregate> Create(
         string runId,
-        int? runNumber = null,
-        string? instrumentModel = null,
         string? instrumentId = null,
         string? platform = null,
         string? sourceClass = null,
         DateOnly? runDate = null,
         string? flowcellId = null,
         int? laneCount = null,
-        IReadOnlyList<ReadDefinition>? reads = null,
-        string? assay = null,
-        string? workflow = null,
         string? experimentName = null,
-        string? chemistry = null,
-        string? reagentKit = null,
         double? percentageQ30 = null,
         long? clusterCountPassingFilter = null,
         double? percentageClustersPassingFilter = null,
         double? clusterDensity = null,
         double? estimatedYield = null,
         string? completionStatus = null,
-        string? errorDescription = null)
+        string? errorDescription = null,
+        IReadOnlyList<RunSample>? runSamples = null)
     {
-        // Normalize.RunId, not a local rule: RunSample normalizes its run id with the same helper,
-        // and if the two ever diverge, de-duplicating a run discovered twice silently stops working.
         if (Normalize.RunId(runId) is not { } cleanRunId)
         {
             return Error.Validation("SequencingRun.RunId", "run_id must not be empty");
-        }
-
-        if (runNumber is < 0)
-        {
-            return Error.Validation("SequencingRun.RunNumber", $"run_number must not be negative, got {runNumber}");
         }
 
         if (laneCount is < 1)
@@ -196,23 +156,28 @@ public sealed class SequencingRunAggregate : AggregateRoot<SequencingRunId>
                 $"estimated_yield must not be negative, got {estimatedYield}");
         }
 
+        var resolvedRunSamples = runSamples ?? [];
+
+        // A run-sample is the sample folder a run holds, keyed within the run by the folder's name, so
+        // the same pseudonym twice would be one folder stored twice.
+        var seen = new HashSet<PseudonymizedPredictiveNumber>();
+        if (resolvedRunSamples.FirstOrDefault(runSample => !seen.Add(runSample.Id)) is { } duplicate)
+        {
+            return Error.Validation(
+                "SequencingRun.RunSamples",
+                $"duplicate pseudonymized_predictive_number in run {cleanRunId}: {duplicate.Id}");
+        }
+
         return new SequencingRunAggregate
         {
             Id = new SequencingRunId(cleanRunId),
-            RunNumber = runNumber,
-            InstrumentModel = Normalize.Collapse(instrumentModel),
             InstrumentId = Normalize.Upper(instrumentId),
             Platform = Normalize.Collapse(platform),
             SourceClass = Normalize.Lower(sourceClass),
             RunDate = runDate,
             FlowcellId = Normalize.Upper(flowcellId),
             LaneCount = laneCount,
-            Reads = reads ?? [],
-            Assay = Normalize.Collapse(assay),
-            Workflow = Normalize.Collapse(workflow),
             ExperimentName = Normalize.Collapse(experimentName),
-            Chemistry = Normalize.Collapse(chemistry),
-            ReagentKit = Normalize.Collapse(reagentKit),
             PercentageQ30 = percentageQ30,
             ClusterCountPassingFilter = clusterCountPassingFilter,
             PercentageClustersPassingFilter = percentageClustersPassingFilter,
@@ -220,6 +185,7 @@ public sealed class SequencingRunAggregate : AggregateRoot<SequencingRunId>
             EstimatedYield = estimatedYield,
             CompletionStatus = Normalize.Collapse(completionStatus),
             ErrorDescription = Normalize.Collapse(errorDescription),
+            RunSamples = resolvedRunSamples,
         };
     }
 }

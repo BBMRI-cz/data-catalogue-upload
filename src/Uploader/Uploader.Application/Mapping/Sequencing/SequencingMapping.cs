@@ -20,12 +20,12 @@ internal static class SequencingMapping
     /// </summary>
     public const string SequencingMethod = "Illumina Sequencing";
 
-    /// <summary>The word a pseudonymized sample id carries before it is rewritten per FAIR module.</summary>
+    /// <summary>The word a pseudonymized predictive number carries before it is rewritten per FAIR module.</summary>
     private const string PredictiveWord = "predictive";
 
     /// <summary>
-    /// Identifier of one FAIR record derived from the sequencing API's sample id, scoped to the run.
-    /// The sample id is the pseudonymized predictive number, so once #80/S3 lands an
+    /// Identifier of one FAIR record derived from the sequencing API's pseudonymized predictive number,
+    /// scoped to the run. Once #80/S3 lands an
     /// <c>mmci_predictive_&lt;uuid&gt;</c> becomes <c>mmci_sampleprep_&lt;uuid&gt;_&lt;run&gt;</c> —
     /// what the previous uploader produced. A raw id just gets the prefix. Same rule as
     /// <see cref="BiobankMapping.ClinicalIdentifier"/>.
@@ -34,26 +34,29 @@ internal static class SequencingMapping
     /// run would silently claim the first one's record.
     /// </para>
     /// </summary>
-    public static string? Identifier(string module, string? sampleId, string? runId)
+    public static string? Identifier(string module, string? pseudonymizedPredictiveNumber, string? runId)
     {
-        if (string.IsNullOrWhiteSpace(sampleId))
+        if (string.IsNullOrWhiteSpace(pseudonymizedPredictiveNumber))
         {
             return null;
         }
 
-        var renamed = sampleId.Contains(PredictiveWord, StringComparison.Ordinal)
-            ? sampleId.Replace(PredictiveWord, module, StringComparison.Ordinal)
-            : $"{module}_{sampleId}";
+        var renamed = pseudonymizedPredictiveNumber.Contains(PredictiveWord, StringComparison.Ordinal)
+            ? pseudonymizedPredictiveNumber.Replace(PredictiveWord, module, StringComparison.Ordinal)
+            : $"{module}_{pseudonymizedPredictiveNumber}";
 
         return Scoped(renamed, runId);
     }
 
     /// <summary>
-    /// Identifier of the sequencing itself. FAIR's <c>Sequencing</c> is the module the sample id
-    /// already names, so unlike <see cref="Identifier"/> nothing is renamed — only the run is added.
+    /// Identifier of the sequencing itself. FAIR's <c>Sequencing</c> is the module the pseudonymized
+    /// predictive number already names, so unlike <see cref="Identifier"/> nothing is renamed — only the
+    /// run is added.
     /// </summary>
-    public static string? SequencingIdentifier(string? sampleId, string? runId) =>
-        string.IsNullOrWhiteSpace(sampleId) ? null : Scoped(sampleId, runId);
+    public static string? SequencingIdentifier(string? pseudonymizedPredictiveNumber, string? runId) =>
+        string.IsNullOrWhiteSpace(pseudonymizedPredictiveNumber)
+            ? null
+            : Scoped(pseudonymizedPredictiveNumber, runId);
 
     private static string Scoped(string identifier, string? runId) =>
         string.IsNullOrWhiteSpace(runId) ? identifier : $"{identifier}_{runId}";

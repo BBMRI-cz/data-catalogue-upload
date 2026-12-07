@@ -10,9 +10,8 @@ namespace Uploader.IntegrationTests;
 /// <c>TestData/sequencing-response.json</c> from the sequencing API when this fails; that is the
 /// moment to decide what the new field maps to.
 /// <para>
-/// The DTO carries every served field. Which of them the mapper deliberately leaves behind (the
-/// run-sample's files, the panel's identity, <c>sample_type</c>, <c>analysis_type</c>, …) is stated on
-/// <c>CatalogueSequencingMapper</c> and asserted in the uploader's mapper tests.
+/// The DTO carries every served field. Which of them the mapper deliberately leaves behind (today
+/// only the echoed root <c>predictive_number</c>) is stated on <c>CatalogueSequencingMapper</c>.
 /// </para>
 /// <para>
 /// The comparison goes through the fixture rather than reflecting over the sequencing API's own
@@ -34,29 +33,16 @@ public sealed class SequencingContractParityTests
         ContractParity.AssertKeysMatch<SequencingSampleDto>(Sample());
 
     [Fact]
-    public void RunKeysMatchTheRunDto() =>
-        ContractParity.AssertKeysMatch<SequencingRunDto>(AnalysedRun());
+    public void RunSampleKeysMatchTheRunSampleDto() =>
+        ContractParity.AssertKeysMatch<RunSampleDto>(AnalysedRunSample());
 
     [Fact]
-    public void LibraryPreparationKeysMatchItsDto() =>
-        ContractParity.AssertKeysMatch<LibraryPreparationDto>(AnalysedRun().GetProperty("library_preparation"));
-
-    [Fact]
-    public void PanelKeysMatchThePanelDto() =>
-        ContractParity.AssertKeysMatch<PanelDto>(
-            AnalysedRun().GetProperty("library_preparation").GetProperty("panel"));
-
-    [Fact]
-    public void RunFileKeysMatchTheFileDto() =>
-        ContractParity.AssertKeysMatch<SequencingFileDto>(First(AnalysedRun(), "files"));
+    public void LibraryKeysMatchTheLibraryDto() =>
+        ContractParity.AssertKeysMatch<LibraryDto>(AnalysedRunSample().GetProperty("library"));
 
     [Fact]
     public void AnalysisKeysMatchTheAnalysisDto() =>
         ContractParity.AssertKeysMatch<AnalysisDto>(Analysis());
-
-    [Fact]
-    public void AnalysisFileKeysMatchTheFileDto() =>
-        ContractParity.AssertKeysMatch<SequencingFileDto>(First(Analysis(), "files"));
 
     [Fact]
     public void QualityKeysMatchTheQualityDto() =>
@@ -64,13 +50,13 @@ public sealed class SequencingContractParityTests
 
     private static JsonElement Sample() => First(Response.RootElement, "samples");
 
-    // The one run in the fixture that carries a library preparation, a panel and an analysis, so every
-    // level below it has an element to read keys off.
-    private static JsonElement AnalysedRun() =>
-        Sample().GetProperty("runs").EnumerateArray()
-            .Single(run => run.GetProperty("run_id").GetString() == "240104_M02340_0399_LCBRW");
+    // The one run-sample in the fixture that carries a library and an analysis, so every level below it
+    // has an element to read keys off.
+    private static JsonElement AnalysedRunSample() =>
+        Sample().GetProperty("run_samples").EnumerateArray()
+            .Single(runSample => runSample.GetProperty("run_id").GetString() == "240104_M02340_0399_LCBRW");
 
-    private static JsonElement Analysis() => First(AnalysedRun(), "analyses");
+    private static JsonElement Analysis() => AnalysedRunSample().GetProperty("analysis");
 
     private static JsonElement First(JsonElement parent, string arrayName) =>
         parent.GetProperty(arrayName).EnumerateArray().First();

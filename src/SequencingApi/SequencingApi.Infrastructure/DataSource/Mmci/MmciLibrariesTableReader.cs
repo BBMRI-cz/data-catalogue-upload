@@ -1,5 +1,3 @@
-using SequencingApi.Domain.Common;
-
 namespace SequencingApi.Infrastructure.DataSource.Mmci;
 
 /// <summary>
@@ -20,7 +18,7 @@ internal static class MmciLibrariesTableReader
 
     /// <summary>
     /// Read every version in the directory, newest first, and merge them into one set of rows.
-    /// Returns the rows plus any problems, so a missing table degrades to "no panels" rather than
+    /// Returns the rows plus any problems, so a missing table degrades to "no libraries" rather than
     /// failing the ingest.
     /// </summary>
     public static (IReadOnlyList<MmciLibraryRow> Rows, IReadOnlyList<string> Problems) ReadDirectory(
@@ -91,16 +89,10 @@ internal static class MmciLibrariesTableReader
 
             rows.Add(new MmciLibraryRow
             {
-                // Name plus the start of its availability window: the same panel is re-listed with a
-                // new window when it is re-validated, and those are different panels to a query.
-                PanelId = new PanelId(Slug(panelName, availableFrom)),
                 PanelName = panelName,
                 ParametersText = Cell(cells, columns, "textinparameters"),
                 Abbreviation = Cell(cells, columns, "abbreviation"),
-                Vendor = Cell(cells, columns, "vendor"),
-                CatalogueCode = Cell(cells, columns, "codeinthemolgeniscatalogue", "cataloguecode"),
                 Genes = MmciSourceValues.SymbolList(Cell(cells, columns, "genes")),
-                BedFile = Cell(cells, columns, "bedfile"),
                 AvailableFrom = availableFrom,
                 AvailableTo = availableTo,
                 // Written with its unit and sometimes as a range ("10-25ngr"), so not a plain integer.
@@ -139,8 +131,8 @@ internal static class MmciLibrariesTableReader
                     return row;
                 }
 
-                // Matched on panel name, not on the id: the id embeds the availability window, and a
-                // panel's window is exactly what a new version of the table tends to change.
+                // Matched on panel name, not on the library id: the id embeds the availability window,
+                // and a panel's window is exactly what a new version of the table tends to change.
                 var previous = older
                     .SelectMany(version => version)
                     .Where(candidate => string.Equals(candidate.PanelName, row.PanelName, StringComparison.OrdinalIgnoreCase))
@@ -196,22 +188,6 @@ internal static class MmciLibrariesTableReader
         var digits = new string([.. name.SkipWhile(character => !char.IsAsciiDigit(character)).TakeWhile(char.IsAsciiDigit)]);
 
         return digits.Length >= 6 && int.TryParse(digits[..6], out var version) ? version : int.MinValue;
-    }
-
-    /// <summary>A stable, readable panel id, so re-ingesting the same table produces the same rows.</summary>
-    private static string Slug(string panelName, DateOnly? availableFrom)
-    {
-        var name = new string([.. panelName
-            .ToLowerInvariant()
-            .Select(character => char.IsLetterOrDigit(character) ? character : '-')])
-            .Trim('-');
-
-        while (name.Contains("--", StringComparison.Ordinal))
-        {
-            name = name.Replace("--", "-", StringComparison.Ordinal);
-        }
-
-        return availableFrom is { } from ? $"{name}-{from:yyyyMMdd}" : name;
     }
 
     private static string[] Cells(string line) => MmciSourceValues.DelimitedCells(line, ';');

@@ -8,7 +8,7 @@ namespace SequencingApi.Domain;
 /// that covered it actually were.
 /// </summary>
 /// <remarks>
-/// Attached to an <see cref="Samples.Analysis"/>, because that is where these numbers are actually
+/// Attached to an <see cref="Runs.Analysis"/>, because that is where these numbers are actually
 /// produced — both are computed by the pipeline while aligning reads, not by the instrument.
 /// Run-level quality is a different and much smaller thing and sits directly on the run instead of
 /// forcing this type to be mostly null there.
@@ -23,10 +23,9 @@ namespace SequencingApi.Domain;
 /// </remarks>
 public sealed record QualityMetrics : ValueObject
 {
-    // Internal (not private) so the persistence mapper can reconstitute loaded rows; the public
-    // creation path stays Create. A record's implicit parameterless constructor would otherwise be
-    // public and let callers bypass Create entirely.
-    internal QualityMetrics()
+    // Private, so Create is the only way to make one: nothing reads one back from storage, because
+    // the readers project rows straight into the Application's read models.
+    private QualityMetrics()
     {
     }
 

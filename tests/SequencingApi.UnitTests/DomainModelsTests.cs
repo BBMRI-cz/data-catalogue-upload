@@ -1,264 +1,132 @@
 using ErrorOr;
 using SequencingApi.Domain;
-using SequencingApi.Domain.Panels;
+using SequencingApi.Domain.Common;
+using SequencingApi.Domain.Libraries;
+using SequencingApi.Domain.PredictiveMappings;
 using SequencingApi.Domain.Runs;
-using SequencingApi.Domain.Samples;
 using Xunit;
 
 namespace SequencingApi.UnitTests;
 
 public sealed class DomainModelsTests
 {
-    private static RunSample Run(string runId, params SequencingFile[] files) =>
-        RunSample.Create(runId, files: files).Value;
+    private const string RunId = "240104_M02340_0399_LCBRW";
 
-    private static SequencingFile Fastq(string path, int lane = 1, int read = 1) =>
-        SequencingFile.Create(FileRole.Fastq, path, lane: lane, read: read).Value;
-
-    private static Analysis VariantCalling(params SequencingFile[] files) =>
-        Analysis.Create(AnalysisType.VariantCalling, "NextGENe", files: files).Value;
-
-    private static ReadDefinition Read(int cycles, bool index = false) =>
-        ReadDefinition.Create(cycles, index).Value;
+    private static RunSample Sample(string pseudonym) => RunSample.Create(pseudonym).Value;
 
     // --- minimal construction --------------------------------------------------------
 
     [Fact]
-    public void SampleMinimalConstructionStaysValid()
+    public void SequencingRunMinimalConstructionStaysValid()
     {
-        var sample = SampleAggregate.Create("mmci_predictive_1", "mmci_predictive").Value;
+        var run = SequencingRunAggregate.Create(RunId).Value;
 
-        Assert.Equal("mmci_predictive_1", sample.Id.Value);
-        Assert.Equal("mmci_predictive", sample.IdScheme);
-        Assert.Null(sample.PredictiveNumber);
-        Assert.Empty(sample.RunSamples);
-        Assert.False(sample.HasAnalysis);
+        Assert.Equal(RunId, run.Id.Value);
+        Assert.Empty(run.RunSamples);
+        Assert.Null(run.LaneCount);
     }
 
     [Fact]
     public void RunSampleMinimalConstructionStaysValid()
     {
-        var runSample = RunSample.Create("240104_M02340_0399_LCBRW").Value;
+        var runSample = RunSample.Create("mmci_predictive_1").Value;
 
-        Assert.Equal(runSample.Id, runSample.RunId);
-        Assert.Empty(runSample.Files);
-        Assert.Empty(runSample.Analyses);
-        Assert.False(runSample.HasFastq);
-        Assert.False(runSample.HasAnalysis);
-        Assert.Null(runSample.LibraryPreparation);
+        Assert.Equal("mmci_predictive_1", runSample.PseudonymizedPredictiveNumber.Value);
+        Assert.Null(runSample.LibraryClue);
+        Assert.Null(runSample.LibraryId);
+        Assert.Null(runSample.Analysis);
     }
 
     [Fact]
-    public void SequencingRunMinimalConstructionStaysValid()
+    public void LibraryMinimalConstructionStaysValid()
     {
-        var run = SequencingRunAggregate.Create("240104_M02340_0399_LCBRW").Value;
+        var library = LibraryAggregate.Create("HyperCap").Value;
 
-        Assert.Empty(run.Reads);
-        Assert.Equal(0, run.TemplateReadCount);
-        Assert.Null(run.ExpectedFastqFilesPerSample);
-    }
-
-    [Fact]
-    public void PanelMinimalConstructionStaysValid()
-    {
-        var panel = PanelAggregate.Create("hypercap", "HyperCap").Value;
-
-        Assert.Equal("hypercap", panel.Id.Value);
-        Assert.Equal("HyperCap", panel.Name);
-        Assert.Empty(panel.Genes);
+        Assert.Equal("HyperCap", library.Name);
+        Assert.Empty(library.Genes);
+        Assert.Null(library.MatchText);
     }
 
     [Fact]
     public void QualityMetricsAllowsEveryMetricAbsent() => Assert.Null(QualityMetrics.Create().Value.MedianReadDepth);
 
-    // --- the reads-only case must be expressible -------------------------------------
+    // --- a run owns its run-samples --------------------------------------------------
 
     [Fact]
-    public void FastqOnlySampleHasNoAnalysis()
+    public void ARunHoldsTheRunSamplesItIsGiven()
     {
-        var sample = SampleAggregate.Create(
-            "mmci_predictive_1",
-            "mmci_predictive",
-            runSamples: [Run("240102_NB552710_0064_AHG7LGBGXV", Fastq("R1.fastq.gz"))]).Value;
+        var run = SequencingRunAggregate.Create(RunId, runSamples: [Sample("p0001"), Sample("p0002")]).Value;
 
-        Assert.True(sample.RunSamples[0].HasFastq);
-        Assert.False(sample.HasAnalysis);
+        Assert.Equal(["p0001", "p0002"], run.RunSamples.Select(runSample => runSample.PseudonymizedPredictiveNumber.Value));
     }
 
     [Fact]
-    public void EmptyFastqFolderIsRepresentable()
-    {
-        var runSample = Run("240104_M02340_0399_LCBRW");
+    public void ARunRefusesTwoRunSamplesWithTheSamePseudonym() =>
+        AssertValidationError(SequencingRunAggregate.Create(RunId, runSamples: [Sample("p0001"), Sample("p0001")]));
 
-        Assert.False(runSample.HasFastq);
-        Assert.Empty(runSample.Files);
+    [Fact]
+    public void ARunRefusesAPseudonymRepeatedWithStrayWhitespace() =>
+        AssertValidationError(SequencingRunAggregate.Create(RunId, runSamples: [Sample("p0001"), Sample(" p0001 ")]));
+
+    [Fact]
+    public void ThePseudonymIsCaseSignificantSoPseudonymsDifferingOnlyByCaseAreTwoRunSamples()
+    {
+        // Opaque, so not case-folded: another facility's pseudonyms may differ only by case.
+        var run = SequencingRunAggregate.Create(RunId, runSamples: [Sample("p0001"), Sample("P0001")]).Value;
+
+        Assert.Equal(2, run.RunSamples.Count);
+    }
+
+    // --- run-sample ------------------------------------------------------------------
+
+    [Fact]
+    public void RunSampleRejectsAnEmptyPseudonym() => AssertValidationError(RunSample.Create("   "));
+
+    [Fact]
+    public void RunSampleKeepsItsLibraryClueAsWritten()
+    {
+        const string clue = "NextGENe parameter dump\r\n  MMCI_MOP_2024a  \r\n";
+
+        Assert.Equal(clue, RunSample.Create("p0001", libraryClue: clue).Value.LibraryClue);
     }
 
     [Fact]
-    public void AnalysedSampleReportsHasAnalysis()
+    public void ABlankLibraryClueIsNoClue() =>
+        Assert.Null(RunSample.Create("p0001", libraryClue: " \r\n ").Value.LibraryClue);
+
+    [Fact]
+    public void RunSampleKeepsItsLibraryAndAnalysis()
     {
-        var runSample = RunSample.Create(
-            "240104_M02340_0399_LCBRW",
-            files: [Fastq("R1.fastq.gz"), Fastq("R2.fastq.gz", read: 2)],
-            analyses: [VariantCalling(SequencingFile.Create(FileRole.Vcf, "sample.vcf").Value)]).Value;
-        var sample = SampleAggregate.Create("mmci_predictive_1", "mmci_predictive", runSamples: [runSample]).Value;
+        var analysis = Analysis.Create("NextGENe").Value;
 
-        Assert.True(sample.HasAnalysis);
-        Assert.True(sample.RunSamples[0].HasFastq);
-        Assert.Equal(FileRole.Vcf, Assert.Single(sample.RunSamples[0].Analyses[0].Files).Role);
+        var runSample = RunSample.Create("p0001", libraryId: new LibraryId("hypercap-mop-20240101"), analysis: analysis).Value;
+
+        Assert.Equal(new LibraryId("hypercap-mop-20240101"), runSample.LibraryId);
+        Assert.Same(analysis, runSample.Analysis);
     }
-
-    // --- expected FASTQ count is derived from the read structure, never assumed ------
-
-    [Fact]
-    public void PairedEndSingleLaneExpectsTwoFastqFiles()
-    {
-        var run = SequencingRunAggregate.Create(
-            "240104_M02340_0399_LCBRW",
-            laneCount: 1,
-            reads: [Read(151), Read(8, index: true), Read(151)]).Value;
-
-        Assert.Equal(2, run.TemplateReadCount);
-        Assert.Equal(2, run.ExpectedFastqFilesPerSample);
-    }
-
-    [Fact]
-    public void SingleReadRunExpectsOneFastqFile()
-    {
-        var run = SequencingRunAggregate.Create(
-            "240430_M02340_0430_MAMMA",
-            laneCount: 1,
-            reads: [Read(151), Read(8, index: true)]).Value;
-
-        Assert.Equal(1, run.ExpectedFastqFilesPerSample);
-    }
-
-    [Fact]
-    public void FourLanePairedEndRunExpectsEightFastqFiles()
-    {
-        var run = SequencingRunAggregate.Create(
-            "240102_NB552710_0064_AHG7LGBGXV",
-            laneCount: 4,
-            reads: [Read(151), Read(8, index: true), Read(8, index: true), Read(151)]).Value;
-
-        Assert.Equal(8, run.ExpectedFastqFilesPerSample);
-    }
-
-    [Fact]
-    public void ExpectedFastqCountIsUnknownWithoutLaneCount() =>
-        Assert.Null(SequencingRunAggregate.Create("240104_M02340_0399_LCBRW", reads: [Read(151)])
-            .Value.ExpectedFastqFilesPerSample);
-
-    // --- sample invariants -----------------------------------------------------------
-
-    [Fact]
-    public void SampleRejectsEmptyExternalId() =>
-        AssertValidationError(SampleAggregate.Create("  ", "mmci_predictive"));
-
-    [Fact]
-    public void SampleRejectsEmptyIdScheme() =>
-        AssertValidationError(SampleAggregate.Create("mmci_predictive_1", " "));
-
-    [Fact]
-    public void SampleRejectsDuplicateRunIds() =>
-        AssertValidationError(SampleAggregate.Create(
-            "mmci_predictive_1",
-            "mmci_predictive",
-            runSamples: [Run("240430_M02340_0430_X"), Run("240430_M02340_0430_X")]));
-
-    [Fact]
-    public void SampleAcceptsTheSameSampleInDifferentRuns()
-    {
-        var sample = SampleAggregate.Create(
-            "mmci_predictive_1",
-            "mmci_predictive",
-            runSamples: [Run("240104_M02340_0399_LCBRW"), Run("240430_M02340_0430_X")]).Value;
-
-        Assert.Equal(2, sample.RunSamples.Count);
-    }
-
-    // --- run-sample invariants -------------------------------------------------------
-
-    [Fact]
-    public void RunSampleRejectsEmptyRunId() => AssertValidationError(RunSample.Create("   "));
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void RunSampleRejectsNonPositiveSampleIndex(int sampleIndex) =>
-        AssertValidationError(RunSample.Create("240104_M02340_0399_LCBRW", sampleIndex: sampleIndex));
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void RunSampleRejectsNonPositiveLaneCount(int laneCount) =>
-        AssertValidationError(RunSample.Create("240104_M02340_0399_LCBRW", laneCount: laneCount));
-
-    // --- file invariants -------------------------------------------------------------
-
-    [Fact]
-    public void SequencingFileRejectsEmptyPath() => AssertValidationError(SequencingFile.Create(FileRole.Bam, " "));
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void SequencingFileRejectsNonPositiveLane(int lane) =>
-        AssertValidationError(SequencingFile.Create(FileRole.Fastq, "R1.fastq.gz", lane: lane));
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void SequencingFileRejectsNonPositiveRead(int read) =>
-        AssertValidationError(SequencingFile.Create(FileRole.Fastq, "R1.fastq.gz", read: read));
-
-    [Fact]
-    public void SequencingFileRejectsNegativeSize() =>
-        AssertValidationError(SequencingFile.Create(FileRole.Fastq, "R1.fastq.gz", sizeBytes: -1));
-
-    [Fact]
-    public void SequencingFileAcceptsZeroByteFile() =>
-        Assert.Equal(0, SequencingFile.Create(FileRole.Other, "catalog_info.json", sizeBytes: 0).Value.SizeBytes);
-
-    // --- library preparation ---------------------------------------------------------
-
-    [Fact]
-    public void LibraryPreparationAllowsEverythingAbsent()
-    {
-        var preparation = LibraryPreparation.Create().Value;
-
-        Assert.Null(preparation.PanelId);
-        Assert.Null(preparation.LibraryPrepKit);
-    }
-
-    [Fact]
-    public void LibraryPreparationRejectsNegativeInputAmount() =>
-        AssertValidationError(LibraryPreparation.Create(inputAmount: -1));
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void LibraryPreparationRejectsNonPositiveInsertSize(int insertSize) =>
-        AssertValidationError(LibraryPreparation.Create(intendedInsertSize: insertSize));
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void LibraryPreparationRejectsNonPositiveReadLength(int readLength) =>
-        AssertValidationError(LibraryPreparation.Create(intendedReadLength: readLength));
 
     // --- analysis --------------------------------------------------------------------
 
     [Fact]
-    public void AnalysisRejectsEmptyPipelineName() =>
-        AssertValidationError(Analysis.Create(AnalysisType.VariantCalling, "  "));
+    public void AnalysisRejectsEmptyPipelineName() => AssertValidationError(Analysis.Create("  "));
 
     [Fact]
     public void AnalysisMinimalConstructionStaysValid()
     {
-        var analysis = Analysis.Create(AnalysisType.VariantCalling, "NextGENe").Value;
+        var analysis = Analysis.Create("NextGENe").Value;
 
-        Assert.Empty(analysis.Files);
+        Assert.Empty(analysis.FileRoles);
         Assert.Null(analysis.Quality);
+    }
+
+    [Fact]
+    public void AnalysisHoldsEachFileRoleOnceInTheOrderFirstGiven()
+    {
+        var analysis = Analysis.Create(
+            "NextGENe",
+            fileRoles: [FileRole.Bam, FileRole.BamIndex, FileRole.Vcf, FileRole.Bam, FileRole.VcfFiltered, FileRole.Vcf]).Value;
+
+        Assert.Equal([FileRole.Bam, FileRole.BamIndex, FileRole.Vcf, FileRole.VcfFiltered], analysis.FileRoles);
     }
 
     // --- quality metrics -------------------------------------------------------------
@@ -279,53 +147,48 @@ public sealed class DomainModelsTests
         Assert.Equal(75, quality.ObservedReadLength);
     }
 
-    // --- run and read structure ------------------------------------------------------
+    // --- run -------------------------------------------------------------------------
 
     [Fact]
     public void SequencingRunRejectsEmptyRunId() => AssertValidationError(SequencingRunAggregate.Create(" "));
-
-    [Fact]
-    public void SequencingRunRejectsNegativeRunNumber() =>
-        AssertValidationError(SequencingRunAggregate.Create("240104_M02340_0399_LCBRW", runNumber: -1));
 
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
     public void SequencingRunRejectsNonPositiveLaneCount(int laneCount) =>
-        AssertValidationError(SequencingRunAggregate.Create("240104_M02340_0399_LCBRW", laneCount: laneCount));
+        AssertValidationError(SequencingRunAggregate.Create(RunId, laneCount: laneCount));
+
+    [Fact]
+    public void SequencingRunKeepsItsLaneCount() =>
+        Assert.Equal(4, SequencingRunAggregate.Create(RunId, laneCount: 4).Value.LaneCount);
 
     [Theory]
     [InlineData(-0.1)]
     [InlineData(100.1)]
     public void SequencingRunRejectsOutOfRangeQ30(double percentageQ30) =>
-        AssertValidationError(
-            SequencingRunAggregate.Create("240104_M02340_0399_LCBRW", percentageQ30: percentageQ30));
+        AssertValidationError(SequencingRunAggregate.Create(RunId, percentageQ30: percentageQ30));
 
     [Fact]
     public void SequencingRunKeepsQ30() =>
-        Assert.Equal(
-            94.5,
-            SequencingRunAggregate.Create("240104_M02340_0399_LCBRW", percentageQ30: 94.5).Value.PercentageQ30);
+        Assert.Equal(94.5, SequencingRunAggregate.Create(RunId, percentageQ30: 94.5).Value.PercentageQ30);
 
     [Theory]
     [InlineData(-0.1)]
     [InlineData(100.1)]
     public void SequencingRunRejectsOutOfRangeClustersPassingFilter(double percentage) =>
-        AssertValidationError(SequencingRunAggregate.Create(
-            "240104_M02340_0399_LCBRW", percentageClustersPassingFilter: percentage));
+        AssertValidationError(SequencingRunAggregate.Create(RunId, percentageClustersPassingFilter: percentage));
 
     [Fact]
     public void SequencingRunRejectsNegativeClusterCount() =>
-        AssertValidationError(SequencingRunAggregate.Create(
-            "240104_M02340_0399_LCBRW", clusterCountPassingFilter: -1));
+        AssertValidationError(SequencingRunAggregate.Create(RunId, clusterCountPassingFilter: -1));
 
     [Fact]
     public void SequencingRunRejectsNegativeClusterDensity() =>
-        AssertValidationError(SequencingRunAggregate.Create("240104_M02340_0399_LCBRW", clusterDensity: -0.1));
+        AssertValidationError(SequencingRunAggregate.Create(RunId, clusterDensity: -0.1));
 
     [Fact]
     public void SequencingRunRejectsNegativeEstimatedYield() =>
-        AssertValidationError(SequencingRunAggregate.Create("240104_M02340_0399_LCBRW", estimatedYield: -0.1));
+        AssertValidationError(SequencingRunAggregate.Create(RunId, estimatedYield: -0.1));
 
     /// <summary>
     /// A count and a share of the same thing, kept apart: one instrument family states 26.9 million
@@ -335,7 +198,7 @@ public sealed class DomainModelsTests
     public void SequencingRunKeepsClusterCountAndShareApart()
     {
         var run = SequencingRunAggregate.Create(
-            "240104_M02340_0399_LCBRW",
+            RunId,
             clusterCountPassingFilter: 26_901_812,
             percentageClustersPassingFilter: 87.14986,
             clusterDensity: 233.356873,
@@ -351,35 +214,85 @@ public sealed class DomainModelsTests
         Assert.Equal("Flowcell temperature out of range", run.ErrorDescription);
     }
 
+    // --- library: its key is its own ---------------------------------------------------
+
+    [Fact]
+    public void TheLibraryIdIsTheNameAndTheStartOfItsWindow() =>
+        Assert.Equal(
+            new LibraryId("hypercap-mop-20240101"),
+            LibraryAggregate.Create("HyperCap MOP", availableFrom: new DateOnly(2024, 1, 1)).Value.Id);
+
+    [Fact]
+    public void ALibraryWithNoStartDateIsKeyedOnItsNameAlone() =>
+        Assert.Equal(
+            new LibraryId("trusight-oncology-500"),
+            LibraryAggregate.Create("TruSight Oncology 500", availableTo: new DateOnly(2025, 12, 31)).Value.Id);
+
+    [Fact]
+    public void TwoVersionsOfOneNameAreTwoLibraries() =>
+        Assert.NotEqual(
+            LibraryAggregate.Create("HyperCap MOP", availableFrom: new DateOnly(2022, 1, 1)).Value.Id,
+            LibraryAggregate.Create("HyperCap MOP", availableFrom: new DateOnly(2024, 1, 1)).Value.Id);
+
     [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void ReadDefinitionRejectsNonPositiveCycles(int cycles) =>
-        AssertValidationError(ReadDefinition.Create(cycles, isIndexedRead: false));
-
-    // --- panel invariants ------------------------------------------------------------
-
-    [Fact]
-    public void PanelRejectsEmptyPanelId() => AssertValidationError(PanelAggregate.Create(" ", "HyperCap"));
+    [InlineData("HyperCap  MOP")]
+    [InlineData(" HyperCap/MOP ")]
+    [InlineData("hypercap-mop")]
+    [InlineData("HyperCap -- MOP")]
+    public void TheLibraryIdIgnoresHowTheNameIsPunctuated(string name) =>
+        Assert.Equal(new LibraryId("hypercap-mop"), LibraryAggregate.Create(name).Value.Id);
 
     [Fact]
-    public void PanelRejectsEmptyName() => AssertValidationError(PanelAggregate.Create("hypercap", "  "));
+    public void LibraryRejectsEmptyName() => AssertValidationError(LibraryAggregate.Create("  "));
 
     [Fact]
-    public void PanelRejectsInvertedAvailabilityRange() =>
-        AssertValidationError(PanelAggregate.Create(
-            "hypercap",
+    public void LibraryRejectsANameWithNothingToKeyOn() => AssertValidationError(LibraryAggregate.Create("*** --"));
+
+    [Fact]
+    public void LibraryRejectsInvertedAvailabilityRange() =>
+        AssertValidationError(LibraryAggregate.Create(
             "HyperCap",
             availableFrom: new DateOnly(2024, 1, 1),
             availableTo: new DateOnly(2023, 1, 1)));
 
     [Fact]
-    public void PanelAllowsOpenEndedAvailability()
-    {
-        var panel = PanelAggregate.Create("hypercap", "HyperCap", availableFrom: new DateOnly(2024, 1, 1)).Value;
+    public void LibraryAllowsOpenEndedAvailability() =>
+        Assert.Null(LibraryAggregate.Create("HyperCap", availableFrom: new DateOnly(2024, 1, 1)).Value.AvailableTo);
 
-        Assert.Null(panel.AvailableTo);
+    [Fact]
+    public void LibraryRejectsNegativeInputAmount() =>
+        AssertValidationError(LibraryAggregate.Create("HyperCap", inputAmount: -1));
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void LibraryRejectsNonPositiveInsertSize(int insertSize) =>
+        AssertValidationError(LibraryAggregate.Create("HyperCap", intendedInsertSize: insertSize));
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void LibraryRejectsNonPositiveReadLength(int readLength) =>
+        AssertValidationError(LibraryAggregate.Create("HyperCap", intendedReadLength: readLength));
+
+    // --- predictive mapping ------------------------------------------------------------
+
+    [Fact]
+    public void AMappingEntryHoldsBothNumbers()
+    {
+        var entry = PredictiveMappingAggregate.Create("p0001", "4-21").Value;
+
+        Assert.Equal(new PseudonymizedPredictiveNumber("p0001"), entry.PseudonymizedPredictiveNumber);
+        Assert.Equal("4-21", entry.PredictiveNumber);
     }
+
+    [Fact]
+    public void AMappingEntryRejectsAnEmptyPseudonym() =>
+        AssertValidationError(PredictiveMappingAggregate.Create(" ", "4-21"));
+
+    [Fact]
+    public void AMappingEntryRejectsAnEmptyPredictiveNumber() =>
+        AssertValidationError(PredictiveMappingAggregate.Create("p0001", " "));
 
     private static void AssertValidationError<T>(ErrorOr<T> result)
     {

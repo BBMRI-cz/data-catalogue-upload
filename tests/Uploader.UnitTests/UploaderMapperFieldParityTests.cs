@@ -185,20 +185,16 @@ public sealed class UploaderMapperFieldParityTests
         [
             new SequencingSampleDto
             {
-                SampleId = "p0001",
-                IdScheme = "mmci_predictive",
-                Runs =
+                PseudonymizedPredictiveNumber = "p0001",
+                RunSamples =
                 [
-                    new SequencingRunDto
+                    new RunSampleDto
                     {
                         RunId = "R1",
                         RunDate = "2021-05-05",
                         Platform = "Illumina",
-                        InstrumentModel = "NovaSeq",
                         InstrumentId = "NB552710",
                         FlowcellId = "FC1",
-                        Assay = "KAPA HyperPlus",
-                        Workflow = "GenerateFASTQ",
                         PercentageQ30 = 95.5,
                         ClusterCountPassingFilter = 26901812,
                         PercentageClustersPassingFilter = 87.1,
@@ -206,10 +202,8 @@ public sealed class UploaderMapperFieldParityTests
                         EstimatedYield = 112.8,
                         CompletionStatus = "CompletedAsPlanned",
                         ErrorDescription = "none stated",
-                        SampleIndex = 3,
-                        SampleType = "dna",
                         LaneCount = 4,
-                        LibraryPreparation = new LibraryPreparationDto
+                        Library = new LibraryDto
                         {
                             InputAmount = 100,
                             LibraryPrepKit = "KitA",
@@ -218,44 +212,15 @@ public sealed class UploaderMapperFieldParityTests
                             UmiPresent = false,
                             IntendedInsertSize = 350,
                             IntendedReadLength = 150,
-                            Panel = new PanelDto
-                            {
-                                PanelId = "panel-1",
-                                Name = "TSO",
-                                Abbreviation = "T",
-                                Vendor = "Illumina",
-                                CatalogueCode = "TSO500",
-                                Genes = ["BRCA1*", "BRCA2"],
-                                TargetRegionsRef = "tso.bed",
-                            },
+                            Genes = ["BRCA1*", "BRCA2"],
                         },
-                        Files =
-                        [
-                            new SequencingFileDto
-                            {
-                                Role = "fastq",
-                                Path = "/r1.fastq.gz",
-                                Format = "fastq.gz",
-                                Lane = 1,
-                                Read = 1,
-                                SizeBytes = 18,
-                                Checksum = null,
-                            },
-                        ],
-                        Analyses =
-                        [
-                            new AnalysisDto
-                            {
-                                AnalysisType = "variant_calling",
-                                PipelineName = "NextGENe",
-                                ReferenceGenome = "GRCh38",
-                                Files =
-                                [
-                                    new SequencingFileDto { Role = "vcf", Path = "s3://data.vcf", Format = "vcf" },
-                                ],
-                                Quality = new QualityMetricsDto { MedianReadDepth = 30.4, ObservedReadLength = 149 },
-                            },
-                        ],
+                        Analysis = new AnalysisDto
+                        {
+                            PipelineName = "NextGENe",
+                            ReferenceGenome = "GRCh38",
+                            FileRoles = ["vcf"],
+                            Quality = new QualityMetricsDto { MedianReadDepth = 30.4, ObservedReadLength = 149 },
+                        },
                     },
                 ],
             },
@@ -305,10 +270,9 @@ public sealed class UploaderMapperFieldParityTests
         var analysis = Assert.Single(run.Analyses);
         Assert.Equal("analysis_p0001_R1", analysis.AnalysisIdentifier);
         Assert.Equal("p0001_R1", analysis.BelongsToSequencing);
-        // v2 dropped the data-location columns, so what survives of a file is its format - and it
-        // comes from the closed set of file roles rather than the source's free-text "format",
-        // because only a role can be turned into an ontology term reliably. The run's own FASTQ
-        // reads are not the analysis's files and do not appear here.
+        // v2 dropped the data-location columns, so what survives of an output is its format - and it
+        // comes from the closed set of file roles, because only a role can be turned into an
+        // ontology term reliably.
         Assert.Equal(["VCF"], analysis.DataFormatsStored);
         Assert.Null(analysis.AlgorithmsUsed);         // no source
         Assert.Equal("GRCh38", analysis.ReferenceGenomeUsed);

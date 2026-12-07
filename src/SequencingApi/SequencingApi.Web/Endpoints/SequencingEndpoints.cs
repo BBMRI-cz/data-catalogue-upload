@@ -11,7 +11,7 @@ internal static class SequencingEndpoints
     public static IEndpointRouteBuilder MapSequencingEndpoints(this IEndpointRouteBuilder app)
     {
         // The uploader's entry point: one predictive number in, everything held for it out. This is
-        // the real predictive number the patient API serves, not the pseudonymized sample id.
+        // the real predictive number the patient API serves, not the pseudonymized one.
         app.MapGet("/sequencing", async (
             [FromQuery(Name = "predictive_number")] string? predictiveNumber,
             ISender sender,
@@ -45,31 +45,31 @@ public sealed record SequencingResponse(
     string PredictiveNumber,
     IReadOnlyList<SequencingSampleResponse> Samples);
 
-/// <summary>One sample, identified by the pseudonymized id the source biobank named it by.</summary>
+/// <summary>
+/// One sample: every run-sample carrying one pseudonymized predictive number, the name of its sample
+/// folders. Named as the model names it, so the field says it is a pseudonym and never the real number.
+/// </summary>
 public sealed record SequencingSampleResponse(
-    string SampleId,
-    string IdScheme,
-    IReadOnlyList<SequencingRunResponse> Runs);
+    string PseudonymizedPredictiveNumber,
+    IReadOnlyList<RunSampleResponse> RunSamples);
 
 /// <summary>
-/// One occasion a sample was sequenced. The run's own metadata is flattened in beside the
-/// sample-specific fields: a run-sample belongs to exactly one run, so serving runs separately would
-/// only hand the client a join to perform. Run fields are null when the referenced run is unknown —
-/// samples reference runs by identity with no foreign key, so that is legal.
+/// One run-sample: one occasion the sample was sequenced. The run's own metadata is flattened in
+/// beside the run-sample's library and analysis: a run-sample belongs to exactly one run, so serving
+/// runs separately would only hand the client a join to perform.
 /// <para>
 /// <see cref="SourceClass"/> and <see cref="ExperimentName"/> say what kind of run it was. This
 /// service serves every run; deciding which ones a consumer wants is the consumer's business.
 /// </para>
 /// </summary>
-public sealed record SequencingRunResponse(
+/// <param name="Library">The linked library; null when no library is linked.</param>
+/// <param name="Analysis">The run-sample's analysis; null when it has none.</param>
+public sealed record RunSampleResponse(
     string RunId,
     DateOnly? RunDate,
     string? Platform,
-    string? InstrumentModel,
     string? InstrumentId,
     string? FlowcellId,
-    string? Assay,
-    string? Workflow,
     string? SourceClass,
     string? ExperimentName,
     double? PercentageQ30,
@@ -79,15 +79,16 @@ public sealed record SequencingRunResponse(
     double? EstimatedYield,
     string? CompletionStatus,
     string? ErrorDescription,
-    int? SampleIndex,
-    string? SampleType,
     int? LaneCount,
-    LibraryPreparationResponse? LibraryPreparation,
-    IReadOnlyList<SequencingFileResponse> Files,
-    IReadOnlyList<AnalysisResponse> Analyses);
+    LibraryResponse? Library,
+    AnalysisResponse? Analysis);
 
-/// <summary>How the sample was prepared for this run, with its target panel resolved in place.</summary>
-public sealed record LibraryPreparationResponse(
+/// <summary>
+/// The library the run-sample was prepared with: its preparation fields and the genes it was enriched
+/// for, as the libraries table writes them — a trailing star marks a gene whose coding regions are all
+/// covered.
+/// </summary>
+public sealed record LibraryResponse(
     int? InputAmount,
     string? LibraryPrepKit,
     bool? PcrFree,
@@ -95,34 +96,14 @@ public sealed record LibraryPreparationResponse(
     bool? UmiPresent,
     int? IntendedInsertSize,
     int? IntendedReadLength,
-    PanelResponse? Panel);
+    IReadOnlyList<string> Genes);
 
-/// <summary>The gene set and target regions a library was enriched for.</summary>
-public sealed record PanelResponse(
-    string PanelId,
-    string Name,
-    string? Abbreviation,
-    string? Vendor,
-    string? CatalogueCode,
-    IReadOnlyList<string> Genes,
-    string? TargetRegionsRef);
-
-/// <summary>One file, either a run's reads or an analysis output.</summary>
-public sealed record SequencingFileResponse(
-    string Role,
-    string Path,
-    string? Format,
-    int? Lane,
-    int? Read,
-    long? SizeBytes,
-    string? Checksum);
-
-/// <summary>One analysis of a sequenced sample, with the metrics its pipeline computed.</summary>
+/// <summary>An analysis of a sequenced sample, with the metrics its pipeline computed.</summary>
+/// <param name="FileRoles">Each kind of output it produced, once (<c>bam</c>, <c>bam_index</c>, <c>vcf_filtered</c>, …).</param>
 public sealed record AnalysisResponse(
-    string AnalysisType,
     string PipelineName,
     string? ReferenceGenome,
-    IReadOnlyList<SequencingFileResponse> Files,
+    IReadOnlyList<string> FileRoles,
     QualityMetricsResponse? Quality);
 
 /// <summary>Pipeline-computed quality metrics; both fields are optional, absence means not reported.</summary>

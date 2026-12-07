@@ -60,7 +60,7 @@ public sealed class MmciRunMetadataReaderTests
                 File.WriteAllText(Path.Join(runPath, name), body);
             }
 
-            var run = MmciRunMetadataReader.Read(runPath, RunId, "MiSeq", "complete-runs", MmciSampleSheet.Empty);
+            var run = MmciRunMetadataReader.Read(runPath, RunId, "complete-runs", MmciSampleSheet.Empty, []);
             Assert.False(run.IsError);
             return run.Value;
         }

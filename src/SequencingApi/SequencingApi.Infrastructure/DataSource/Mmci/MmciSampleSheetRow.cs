@@ -5,10 +5,8 @@ namespace SequencingApi.Infrastructure.DataSource.Mmci;
 /// </summary>
 /// <remarks>
 /// What the sheet <em>intended</em>, which is not the same as what the run produced — the folder tree
-/// is the source of truth for that. The sheet's job here is to supply the per-sample facts the tree
-/// cannot: the position in the run and, on NextSeq, whether the sample was sequenced as DNA or RNA.
+/// is the source of truth for that. The rows are kept only to reconcile the two: a sample the sheet
+/// lists twice, or one it lists that has no folder, is reported.
 /// </remarks>
 /// <param name="SampleId">The pseudonymized predictive number, matching a <c>Samples/</c> folder name.</param>
-/// <param name="SampleType">The raw <c>Sample_Type</c> cell (NextSeq only), or null when the sheet has no such column.</param>
-/// <param name="Position">1-based position in the <c>[Data]</c> section, the sample's number within the run.</param>
-internal sealed record MmciSampleSheetRow(string SampleId, string? SampleType, int Position);
+internal sealed record MmciSampleSheetRow(string SampleId);

@@ -29,9 +29,10 @@ internal sealed class SqlIngestRunRepository : IIngestRunRepository
     {
         var run = await FindStartedAsync(runId, cancellationToken);
         run.FinishedAt = _timeProvider.GetUtcNow();
-        run.IngestedSamples = result.IngestedSamples;
         run.IngestedRuns = result.IngestedRuns;
-        run.IngestedPanels = result.IngestedPanels;
+        run.IngestedRunSamples = result.IngestedRunSamples;
+        run.IngestedLibraries = result.IngestedLibraries;
+        run.IngestedMappingEntries = result.IngestedMappingEntries;
         run.ErrorCount = result.ErrorCount;
         run.Errors = JsonSerializer.Serialize(result.Errors);
         await _context.SaveChangesAsync(cancellationToken);
@@ -66,9 +67,10 @@ internal sealed class SqlIngestRunRepository : IIngestRunRepository
             entity.StartedAt,
             entity.FinishedAt,
             entity.Failure,
-            entity.IngestedSamples,
             entity.IngestedRuns,
-            entity.IngestedPanels,
+            entity.IngestedRunSamples,
+            entity.IngestedLibraries,
+            entity.IngestedMappingEntries,
             entity.ErrorCount,
             JsonSerializer.Deserialize<List<RecordReadError>>(entity.Errors) ?? []);
     }

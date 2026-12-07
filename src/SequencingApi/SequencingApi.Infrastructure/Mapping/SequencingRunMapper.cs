@@ -1,41 +1,31 @@
-using SequencingApi.Domain.Common;
+using System.Text.Json;
+using SequencingApi.Domain;
 using SequencingApi.Domain.Runs;
 using SequencingApi.Infrastructure.Persistence.Entities;
 
 namespace SequencingApi.Infrastructure.Mapping;
 
-/// <summary>Maps between <see cref="SequencingRunAggregate"/> and its EF persistence row.</summary>
+/// <summary>
+/// Maps a <see cref="SequencingRunAggregate"/> onto its EF persistence rows - the run, its
+/// run-samples, and each run-sample's analysis and quality metrics.
+/// </summary>
+/// <remarks>
+/// One direction only: nothing reads a run back as an aggregate, because <c>GET /sequencing</c> is a
+/// projection across aggregates (<c>SqlSequencingReader</c>). The 0..1 analysis and quality metrics
+/// each own a table keyed like their run-sample, so absence maps to an absent row.
+/// </remarks>
 internal static class SequencingRunMapper
 {
     public static SequencingRunEntity ToEntity(SequencingRunAggregate run) => new()
     {
         RunId = run.Id.Value,
-        RunNumber = run.RunNumber,
-        InstrumentModel = run.InstrumentModel,
-        InstrumentId = run.InstrumentId,
-        Platform = run.Platform,
-        SourceClass = run.SourceClass,
         RunDate = run.RunDate,
+        Platform = run.Platform,
+        InstrumentId = run.InstrumentId,
         FlowcellId = run.FlowcellId,
         LaneCount = run.LaneCount,
-        // Position is assigned here, not by the database: the read structure is the ordered sequence
-        // the instrument actually performed, and which template read is R1 rather than R2 is decided
-        // by nothing but that order. (The expected-FASTQ count doesn't care - it only counts the
-        // non-index reads - but anything reading the structure back does.)
-        Reads =
-        [
-            .. run.Reads.Select((read, position) => new RunReadEntity
-            {
-                Position = position,
-                NumCycles = read.NumCycles,
-                IsIndexedRead = read.IsIndexedRead,
-            }),
-        ],
-        Assay = run.Assay,
-        Workflow = run.Workflow,
+        SourceClass = run.SourceClass,
         ExperimentName = run.ExperimentName,
-        Chemistry = run.Chemistry,
-        ReagentKit = run.ReagentKit,
         PercentageQ30 = run.PercentageQ30,
         ClusterCountPassingFilter = run.ClusterCountPassingFilter,
         PercentageClustersPassingFilter = run.PercentageClustersPassingFilter,
@@ -43,39 +33,48 @@ internal static class SequencingRunMapper
         EstimatedYield = run.EstimatedYield,
         CompletionStatus = run.CompletionStatus,
         ErrorDescription = run.ErrorDescription,
+        RunSamples = [.. run.RunSamples.Select(runSample => ToEntity(runSample, run.Id.Value))],
     };
 
-    // Reconstitution from trusted persistence intentionally bypasses SequencingRunAggregate.Create.
-    public static SequencingRunAggregate ToDomain(SequencingRunEntity row) => new()
+    private static RunSampleEntity ToEntity(RunSample runSample, string runId)
     {
-        Id = new SequencingRunId(row.RunId),
-        RunNumber = row.RunNumber,
-        InstrumentModel = row.InstrumentModel,
-        InstrumentId = row.InstrumentId,
-        Platform = row.Platform,
-        SourceClass = row.SourceClass,
-        RunDate = row.RunDate,
-        FlowcellId = row.FlowcellId,
-        LaneCount = row.LaneCount,
-        Reads =
-        [
-            .. row.Reads.OrderBy(read => read.Position).Select(read => new ReadDefinition
+        var pseudonym = runSample.PseudonymizedPredictiveNumber.Value;
+
+        return new RunSampleEntity
+        {
+            RunId = runId,
+            PseudonymizedPredictiveNumber = pseudonym,
+            LibraryClue = runSample.LibraryClue,
+
+            // Unwrapped explicitly rather than with `runSample.LibraryId?.Value`: there LibraryId is a
+            // Nullable<LibraryId> wrapping a record struct that also has a `Value`, so the two `Value`s
+            // read as the same thing and are not.
+            LibraryId = runSample.LibraryId is { } libraryId ? libraryId.Value : null,
+            Analysis = runSample.Analysis is { } analysis ? ToEntity(analysis, runId, pseudonym) : null,
+        };
+    }
+
+    private static AnalysisEntity ToEntity(Analysis analysis, string runId, string pseudonym) => new()
+    {
+        RunId = runId,
+        PseudonymizedPredictiveNumber = pseudonym,
+        PipelineName = analysis.PipelineName,
+        ReferenceGenome = analysis.ReferenceGenome,
+        FileRoles = [.. analysis.FileRoles.Select(Wire)],
+        Quality = analysis.Quality is { } quality
+            ? new QualityMetricsEntity
             {
-                NumCycles = read.NumCycles,
-                IsIndexedRead = read.IsIndexedRead,
-            }),
-        ],
-        Assay = row.Assay,
-        Workflow = row.Workflow,
-        ExperimentName = row.ExperimentName,
-        Chemistry = row.Chemistry,
-        ReagentKit = row.ReagentKit,
-        PercentageQ30 = row.PercentageQ30,
-        ClusterCountPassingFilter = row.ClusterCountPassingFilter,
-        PercentageClustersPassingFilter = row.PercentageClustersPassingFilter,
-        ClusterDensity = row.ClusterDensity,
-        EstimatedYield = row.EstimatedYield,
-        CompletionStatus = row.CompletionStatus,
-        ErrorDescription = row.ErrorDescription,
+                RunId = runId,
+                PseudonymizedPredictiveNumber = pseudonym,
+                MedianReadDepth = quality.MedianReadDepth,
+                ObservedReadLength = quality.ObservedReadLength,
+            }
+            : null,
     };
+
+    /// <summary>
+    /// A role in the wire vocabulary - <c>BamIndex</c> as <c>bam_index</c> - so it is stored as the API
+    /// serves it and an extraction file can write it the same way.
+    /// </summary>
+    private static string Wire(FileRole role) => JsonNamingPolicy.SnakeCaseLower.ConvertName(role.ToString());
 }

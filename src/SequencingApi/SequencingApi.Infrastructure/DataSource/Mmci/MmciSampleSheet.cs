@@ -14,23 +14,15 @@ internal sealed class MmciSampleSheet
     /// <summary>A sheet that was absent or unreadable: no header values, no rows.</summary>
     public static MmciSampleSheet Empty { get; } = new(
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-        [],
         []);
 
     private readonly IReadOnlyDictionary<string, string> _header;
 
-    public MmciSampleSheet(
-        IReadOnlyDictionary<string, string> header,
-        IReadOnlyList<int> readLengths,
-        IReadOnlyList<MmciSampleSheetRow> rows)
+    public MmciSampleSheet(IReadOnlyDictionary<string, string> header, IReadOnlyList<MmciSampleSheetRow> rows)
     {
         _header = header;
-        ReadLengths = readLengths;
         Rows = rows;
     }
-
-    /// <summary>Cycle counts from <c>[Reads]</c>. Informational — the run's read structure comes from RunInfo.</summary>
-    public IReadOnlyList<int> ReadLengths { get; }
 
     public IReadOnlyList<MmciSampleSheetRow> Rows { get; }
 
@@ -39,15 +31,6 @@ internal sealed class MmciSampleSheet
     /// corpus holds sixteen-plus mutually inconsistent spellings of it.
     /// </summary>
     public string? ExperimentName => Header("Experiment Name");
-
-    public string? Assay => Header("Assay");
-
-    public string? Workflow => Header("Workflow");
-
-    /// <summary>The control software's own name for what it ran, e.g. "FASTQ Only".</summary>
-    public string? Application => Header("Application");
-
-    public string? Chemistry => Header("Chemistry");
 
     /// <summary>A <c>[Header]</c> value by key, case-insensitively; null when the sheet omits it.</summary>
     public string? Header(string key) =>

@@ -1,6 +1,7 @@
 using SequencingApi.Application.Abstractions.DataSource;
 using SequencingApi.Domain;
-using SequencingApi.Domain.Samples;
+using SequencingApi.Domain.Common;
+using SequencingApi.Domain.Runs;
 using SequencingApi.Infrastructure.DataSource.Mmci;
 using Xunit;
 
@@ -12,8 +13,8 @@ namespace SequencingApi.IntegrationTests;
 /// <remarks>
 /// The fixture is built around the hazards the source survey says <em>will</em> happen rather than
 /// might: a run filed under two subtypes, a sample sequenced three times, a sample folder with no
-/// reads, an orphan folder the sample sheet never mentioned, a single-read run, and a libraries table
-/// whose newest version dropped columns the older one carried. See <c>TestData/README.md</c>.
+/// analysis, a folder the sample sheet never mentioned, and a libraries table whose newest version
+/// dropped columns the older one carried. See <c>TestData/README.md</c>.
 /// </remarks>
 public sealed class MmciSequencingDataSourceTests
 {
@@ -25,8 +26,15 @@ public sealed class MmciSequencingDataSourceTests
     private static RecordReadResult Read() =>
         new MmciSequencingDataSource(RunsPath, LibrariesPath, MappingPath).ReadRecords(default).Value;
 
-    private static SampleAggregate Sample(RecordReadResult result, string externalId) =>
-        Assert.Single(result.Samples, sample => sample.Id.Value == externalId);
+    private static SequencingRunAggregate Run(RecordReadResult result, string runId) =>
+        Assert.Single(result.Runs, run => run.Id.Value == runId);
+
+    private static RunSample RunSample(RecordReadResult result, string runId, string pseudonym) =>
+        Assert.Single(Run(result, runId).RunSamples, runSample => runSample.PseudonymizedPredictiveNumber.Value == pseudonym);
+
+    private const string MiSeqRunId = "240104_M02340_0399_LCBRW";
+    private const string MammaPrintRunId = "240430_M02340_0412_ABCDE";
+    private const string NextSeqRunId = "240102_NB552710_0064_AHG7L";
 
     [Fact]
     public void ReadsEveryRunInTheYearTreeAndNothingOutsideIt()
@@ -58,19 +66,13 @@ public sealed class MmciSequencingDataSourceTests
     {
         var run = Assert.Single(Read().Runs, candidate => candidate.Id.Value == "240104_M02340_0399_LCBRW");
 
-        Assert.Equal(399, run.RunNumber);                                   // RunInfo
-        Assert.Equal("M02340", run.InstrumentId);
-        Assert.Equal("MiSeq", run.InstrumentModel);                         // the folder level
+        Assert.Equal("M02340", run.InstrumentId);                           // RunInfo
         Assert.Equal("Illumina", run.Platform);
-        Assert.Equal("complete-runs", run.SourceClass);
+        Assert.Equal("complete-runs", run.SourceClass);                     // the folder level
         Assert.Equal(new DateOnly(2024, 1, 4), run.RunDate);
         Assert.Equal("000000000-LCBRW", run.FlowcellId);
         Assert.Equal(1, run.LaneCount);
-        Assert.Equal("KAPA HyperPlus", run.Assay);                          // sample sheet
-        Assert.Equal("GenerateFASTQ", run.Workflow);
-        Assert.Equal("HyperCap-EP-240103", run.ExperimentName);
-        Assert.Equal("Amplicon", run.Chemistry);
-        Assert.Equal("MiSeq v2", run.ReagentKit);                           // RunParameters
+        Assert.Equal("HyperCap-EP-240103", run.ExperimentName);             // sample sheet
         Assert.Equal(95.9, run.PercentageQ30);                              // AnalysisLog
     }
 
@@ -84,103 +86,88 @@ public sealed class MmciSequencingDataSourceTests
     }
 
     [Fact]
-    public void ReadsTheReadStructureSoTheExpectedFileCountIsDerivedNotAssumed()
+    public void TheLaneCountIsTheRunsOwn()
     {
         var result = Read();
 
-        var pairedEnd = Assert.Single(result.Runs, run => run.Id.Value == "240104_M02340_0399_LCBRW");
-        Assert.Equal(2, pairedEnd.TemplateReadCount);
-        Assert.Equal(2, pairedEnd.ExpectedFastqFilesPerSample);
-
-        // Single-read: one template read, so one file per sample - not two.
-        var singleRead = Assert.Single(result.Runs, run => run.Id.Value == "240430_M02340_0412_ABCDE");
-        Assert.Equal(1, singleRead.TemplateReadCount);
-        Assert.Equal(1, singleRead.ExpectedFastqFilesPerSample);
-
-        // Four lanes x two template reads.
-        var nextSeq = Assert.Single(result.Runs, run => run.Id.Value == "240102_NB552710_0064_AHG7L");
-        Assert.Equal(8, nextSeq.ExpectedFastqFilesPerSample);
+        Assert.Equal(1, Run(result, MiSeqRunId).LaneCount);
+        Assert.Equal(4, Run(result, NextSeqRunId).LaneCount);
     }
 
     [Fact]
-    public void ASampleSequencedInThreeRunsBecomesOneAggregate()
+    public void ASampleSequencedInThreeRunsIsARunSampleInEachOfThem()
     {
-        // The whole reason Sample is the aggregate root: re-sequencing is routine.
-        var sample = Sample(Read(), "p0001");
+        // Re-sequencing is routine: one pseudonym, one run-sample per run, nothing grouping them but
+        // the pseudonym itself.
+        var result = Read();
 
-        Assert.Equal(3, sample.RunSamples.Count);
-        Assert.Equal("mmci_predictive", sample.IdScheme);
-        Assert.True(sample.HasAnalysis);
+        Assert.Equal(
+            [NextSeqRunId, MiSeqRunId, MammaPrintRunId],
+            result.Runs
+                .Where(run => run.RunSamples.Any(runSample => runSample.PseudonymizedPredictiveNumber.Value == "p0001"))
+                .Select(run => run.Id.Value));
     }
 
     [Fact]
-    public void TheMappingTableSuppliesTheRealPredictiveNumber()
+    public void EveryMappingEntryIsReadAsWritten()
     {
         var result = Read();
 
-        // The tree only ever knows the pseudonymized id; this is the join to the patient service.
-        Assert.Equal("4-21", Sample(result, "p0001").PredictiveNumber);
+        // The tree only ever knows the pseudonym; this is the join to the patient service.
+        Assert.Equal(
+            [("p0001", "4-21"), ("p0009", "79-21"), ("p0050", "84-21")],
+            result.PredictiveMappings.Select(mapping => (mapping.PseudonymizedPredictiveNumber.Value, mapping.PredictiveNumber)));
 
-        // p0002 is deliberately absent from the mapping - an uncovered sample is routine, not a fault.
-        Assert.Null(Sample(result, "p0002").PredictiveNumber);
+        // p0002 is deliberately absent from the mapping - its run-sample is still read.
+        RunSample(result, MiSeqRunId, "p0002");
     }
 
     [Fact]
-    public void ReadsTheFastqFilesWithTheirLaneAndReadNumber()
+    public void ADuplicatePseudonymInTheMappingKeepsTheFirstEntryAndIsReported()
     {
-        var runSample = Assert.Single(
-            Sample(Read(), "p0001").RunSamples,
-            candidate => candidate.RunId.Value == "240104_M02340_0399_LCBRW");
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            File.WriteAllText(Path.Join(directory, "predictive.json"), """
+                {
+                    "predictive": [
+                        { "predictive_number": "4-21", "pseudo_number": "p0001" },
+                        { "predictive_number": "5-21", "pseudo_number": "p0001" }
+                    ]
+                }
+                """);
 
-        var reads = runSample.Files.Where(file => file.Role == FileRole.Fastq).ToList();
-        Assert.Equal(2, reads.Count);
-        Assert.Equal([1, 2], reads.Select(file => file.Read));
-        Assert.All(reads, file => Assert.Equal(1, file.Lane));
-        Assert.All(reads, file => Assert.Equal("fastq.gz", file.Format));
-        Assert.All(reads, file => Assert.True(file.SizeBytes > 0));
+            var result = new MmciSequencingDataSource(RunsPath, LibrariesPath, directory).ReadRecords(default).Value;
 
-        // Paths are stored relative to the source root, never absolute: they are references into a
-        // mounted tree, and an absolute path would bake this host's mount point into the database.
-        Assert.All(reads, file => Assert.StartsWith("2024/MiSEQ/", file.Path, StringComparison.Ordinal));
-
-        Assert.Equal(7, runSample.SampleIndex);   // the _S7_ the demultiplexer stamped in
-        Assert.Equal(1, runSample.LaneCount);
+            var mapping = Assert.Single(result.PredictiveMappings);
+            Assert.Equal("4-21", mapping.PredictiveNumber);
+            Assert.Contains(result.Errors, error => error.Reason.Contains("duplicate pseudo_number", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]
-    public void ASingleReadRunProducesOneFilePerSampleNotTwo()
+    public void ASampleFolderWithNoAnalysisIsARunSampleWithNone()
     {
-        var runSample = Assert.Single(
-            Sample(Read(), "p0001").RunSamples,
-            candidate => candidate.RunId.Value == "240430_M02340_0412_ABCDE");
-
-        Assert.Single(runSample.Files);
-        Assert.True(runSample.HasFastq);
-    }
-
-    [Fact]
-    public void ASampleFolderWithNoReadsIsIngestedAsHavingNone()
-    {
-        // "Folder exists" does not mean "has reads" - 113 real sample folders are like this, and the
+        // "Folder exists" does not mean "was analysed" - most of the corpus is reads only, and the
         // model has to be able to say so rather than dropping the sample or inventing an error.
-        var sample = Sample(Read(), "p0002");
+        var runSample = RunSample(Read(), MiSeqRunId, "p0002");
 
-        var runSample = Assert.Single(sample.RunSamples);
-        Assert.Empty(runSample.Files);
-        Assert.False(runSample.HasFastq);
-        Assert.False(runSample.HasAnalysis);
+        Assert.Null(runSample.Analysis);
     }
 
     [Fact]
-    public void AnOrphanFolderIsReportedAndNeverBecomesASample()
+    public void AFolderTheSampleSheetDoesNotListIsStillARunSample()
     {
+        // The folder, not the sheet, says what a run holds; #152 dropped the skip of empty, unlisted
+        // folders along with the reads it judged them by.
         var result = Read();
 
-        Assert.DoesNotContain(result.Samples, sample => sample.Id.Value == "p0003");
-        Assert.Contains(
-            result.Errors,
-            error => error.Reference.EndsWith("p0003", StringComparison.Ordinal)
-                && error.Reason.Contains("sample sheet", StringComparison.OrdinalIgnoreCase));
+        Assert.Null(RunSample(result, MiSeqRunId, "p0003").Analysis);
+        Assert.DoesNotContain(result.Errors, error => error.Reference.EndsWith("p0003", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -199,98 +186,50 @@ public sealed class MmciSequencingDataSourceTests
                 && error.Reason.Contains("more than once", StringComparison.OrdinalIgnoreCase));
 
         // The duplicate is dropped, not turned into a second run-sample...
-        Assert.Single(
-            Sample(result, "p0001").RunSamples,
-            candidate => candidate.RunId.Value == "240104_M02340_0399_LCBRW");
+        RunSample(result, MiSeqRunId, "p0001");
 
         // ...and every other run in the tree still read, which is the half that was actually at risk.
         Assert.Equal(3, result.Runs.Count);
-        Assert.Equal(4, result.Samples.Count);
+        Assert.Equal(7, result.Runs.Sum(run => run.RunSamples.Count));
     }
 
     [Fact]
-    public void NextSeqCarriesTheDnaRnaDistinctionAndFourLanesOfReads()
+    public void NextSeqStopsAtRawReads()
     {
-        var result = Read();
+        var run = Run(Read(), NextSeqRunId);
 
-        var dna = Assert.Single(
-            Sample(result, "p0001").RunSamples,
-            candidate => candidate.RunId.Value == "240102_NB552710_0064_AHG7L");
-        Assert.Equal(SampleType.Dna, dna.SampleType);
-        Assert.Equal(8, dna.Files.Count);
-        Assert.Equal(4, dna.LaneCount);
-
-        // The same run mixes both, and they feed different analyses - aggregations must not collapse them.
-        var rna = Assert.Single(Sample(result, "p0009").RunSamples);
-        Assert.Equal(SampleType.Rna, rna.SampleType);
-
-        // NextSeq stops at raw reads: no analysis anywhere in this run.
-        Assert.False(dna.HasAnalysis);
-        Assert.False(rna.HasAnalysis);
+        Assert.All(run.RunSamples, runSample => Assert.Null(runSample.Analysis));
     }
 
     [Fact]
-    public void MiSeqSamplesHaveNoSampleTypeBecauseTheSheetDoesNotStateOne()
+    public void ReadsTheAnalysisWithItsFileRolesAndQualityMetrics()
     {
-        var runSample = Assert.Single(
-            Sample(Read(), "p0001").RunSamples,
-            candidate => candidate.RunId.Value == "240104_M02340_0399_LCBRW");
+        var analysis = RunSample(Read(), MiSeqRunId, "p0001").Analysis;
 
-        Assert.Null(runSample.SampleType);
-    }
-
-    [Fact]
-    public void ReadsTheAnalysisWithItsArtifactsAndQualityMetrics()
-    {
-        var runSample = Assert.Single(
-            Sample(Read(), "p0001").RunSamples,
-            candidate => candidate.RunId.Value == "240104_M02340_0399_LCBRW");
-
-        var analysis = Assert.Single(runSample.Analyses);
-        Assert.Equal(AnalysisType.VariantCalling, analysis.AnalysisType);
-        Assert.Equal("NextGENe", analysis.PipelineName);
+        Assert.NotNull(analysis);
+        Assert.Equal("NextGENe", analysis!.PipelineName);
         // Translated from the loaded reference file to the accession the catalogue accepts, and
         // taken from the line under the [Reference File(s)] marker rather than from a key match —
         // the path opens with a drive letter, and "Reference Length" is a measurement, not a build.
         Assert.Equal("GRCh37", analysis.ReferenceGenome);
 
-        Assert.Contains(analysis.Files, file => file.Role == FileRole.Bam);
-        Assert.Contains(analysis.Files, file => file.Role == FileRole.BamIndex);
-        Assert.Contains(analysis.Files, file => file.Role == FileRole.Vcf);
-        Assert.Contains(analysis.Files, file => file.Role == FileRole.VcfFiltered);
-        Assert.Contains(analysis.Files, file => file.Role == FileRole.VariantReport);
-        Assert.Contains(analysis.Files, file => file.Role == FileRole.CoverageReport);
-        Assert.Contains(analysis.Files, file => file.Role == FileRole.SummaryReport);
-
-        // The conversion log is in the folder but is not an artifact anyone asks for.
-        Assert.DoesNotContain(analysis.Files, file => file.Path.EndsWith(".log", StringComparison.Ordinal));
-
-        // Nor are the `_Statistics` summaries: their numbers are stored as quality metrics, so
-        // recording them as files too would list the same data twice under two different shapes.
-        Assert.DoesNotContain(
-            analysis.Files,
-            file => file.Path.Contains("_Statistics", StringComparison.Ordinal));
-
-        // Nor the `_settings` dumps the pipeline writes beside every report, naming the .ini
-        // template it used. They are named after the report, so a role match on the report name
-        // alone swept them up: in the production corpus that was 9222 files, a fifth of the table.
-        Assert.DoesNotContain(
-            analysis.Files,
-            file => file.Path.Contains("_settings", StringComparison.OrdinalIgnoreCase));
-
-        // Exactly one of each report survives, not one report plus its settings file.
-        Assert.Single(analysis.Files, file => file.Role == FileRole.VariantReport);
-        Assert.Single(analysis.Files, file => file.Role == FileRole.CoverageReport);
+        // Each role once, in the order of the files' paths - Reports/ sorts before the BAM. The
+        // conversion log gives no role, nor do the `_Statistics` summaries (their numbers are stored as
+        // quality metrics) or the `_settings` dumps the pipeline writes beside every report, naming
+        // the .ini template it used: a role match on the report name alone swept those up, 9222 files
+        // in the production corpus.
+        Assert.Equal(
+            [
+                FileRole.CoverageReport, FileRole.VariantReport, FileRole.Vcf, FileRole.VcfFiltered,
+                FileRole.SummaryReport, FileRole.Bam, FileRole.BamIndex,
+            ],
+            analysis.FileRoles);
     }
 
     [Fact]
     public void QualityMetricsComeThroughTheCommaDecimalWindows1250Reports()
     {
-        var analysis = Assert.Single(Assert.Single(
-            Sample(Read(), "p0001").RunSamples,
-            candidate => candidate.RunId.Value == "240104_M02340_0399_LCBRW").Analyses);
-
-        var quality = analysis.Quality;
+        var quality = RunSample(Read(), MiSeqRunId, "p0001").Analysis!.Quality;
         Assert.NotNull(quality);
 
         // Read off the tab-separated coverage report through its decimal comma, undiminished.
@@ -303,18 +242,16 @@ public sealed class MmciSequencingDataSourceTests
     }
 
     [Fact]
-    public void ThePanelResolvesFromTheAnalysisParametersFile()
+    public void TheLibraryResolvesFromTheAnalysisParametersFileWhichIsKeptAsTheClue()
     {
-        var runSample = Assert.Single(
-            Sample(Read(), "p0001").RunSamples,
-            candidate => candidate.RunId.Value == "240104_M02340_0399_LCBRW");
+        var runSample = RunSample(Read(), MiSeqRunId, "p0001");
 
-        var preparation = runSample.LibraryPreparation;
-        Assert.NotNull(preparation);
-        Assert.Equal("hypercap-mop-20240101", preparation!.PanelId!.Value.Value);
-        Assert.Equal("KAPA HyperPlus", preparation.LibraryPrepKit);
-        Assert.False(preparation.PcrFree);
-        Assert.True(preparation.UmiPresent);
+        Assert.Equal(new LibraryId("hypercap-mop-20240101"), runSample.LibraryId);
+
+        // The whole file, as the matcher read it, so the match can be checked against its evidence.
+        Assert.NotNull(runSample.LibraryClue);
+        Assert.StartsWith("NextGENe parameter dump", runSample.LibraryClue, StringComparison.Ordinal);
+        Assert.Contains("MMCI_MOP_2024a", runSample.LibraryClue, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -322,77 +259,72 @@ public sealed class MmciSequencingDataSourceTests
     {
         var result = Read();
 
-        // Newest version: the 2024 window and its BED.
-        var panel = Assert.Single(result.Panels, candidate => candidate.Id.Value == "hypercap-mop-20240101");
-        Assert.Equal("HyperCap MOP", panel.Name);
-        Assert.Equal("Roche", panel.Vendor);
-        Assert.Equal("MOP2024A", panel.CatalogueCode);
-        Assert.Equal(["BRCA1", "BRCA2", "TP53"], panel.Genes);
-        Assert.Equal("MMCI_MOP_2024a_capture_targets.bed", panel.TargetRegionsRef);
+        Assert.Equal(
+            [new LibraryId("hypercap-mop-20240101"), new LibraryId("trusight-oncology-500-20210101")],
+            result.Libraries.Select(library => library.Id));
+
+        // Newest version: the 2024 window.
+        var library = result.Libraries[0];
+        Assert.Equal("HyperCap MOP", library.Name);
+        Assert.Equal("HC", library.Abbreviation);
+        Assert.Equal("MMCI_MOP_2024a", library.MatchText);
+        Assert.Equal(new DateOnly(2024, 1, 1), library.AvailableFrom);
+        Assert.Equal(["BRCA1", "BRCA2", "TP53"], library.Genes);
+        Assert.Equal("KAPA HyperPlus", library.LibraryPrepKit);
+        Assert.False(library.PcrFree);
+        Assert.True(library.UmiPresent);
 
         // ...but the three columns only the older file carries are still stored.
-        var preparation = Assert.Single(
-            Sample(result, "p0001").RunSamples,
-            candidate => candidate.RunId.Value == "240104_M02340_0399_LCBRW").LibraryPreparation;
-        Assert.Equal(250, preparation!.InputAmount);
-        Assert.Equal(350, preparation.IntendedInsertSize);
-        Assert.Equal(151, preparation.IntendedReadLength);
+        Assert.Equal(250, library.InputAmount);
+        Assert.Equal(350, library.IntendedInsertSize);
+        Assert.Equal(151, library.IntendedReadLength);
     }
 
     [Fact]
-    public void APanelIsResolvedFromTheExperimentNameWhenThereIsNoParametersFile()
+    public void ALibraryIsResolvedFromTheExperimentNameWhenThereIsNoParametersFile()
     {
         // NextSeq has no analysis and therefore no parameters file; "TSO500_Run2024_9" is all there is.
-        var runSample = Assert.Single(
-            Sample(Read(), "p0009").RunSamples);
+        var runSample = RunSample(Read(), NextSeqRunId, "p0009");
 
-        Assert.Equal("trusight-oncology-500-20210101", runSample.LibraryPreparation!.PanelId!.Value.Value);
+        Assert.Equal(new LibraryId("trusight-oncology-500-20210101"), runSample.LibraryId);
+        Assert.Null(runSample.LibraryClue);
     }
 
     [Fact]
-    public void AReadCountThatDisagreesWithTheRunsReadStructureIsReportedEitherWay()
-    {
-        var result = Read();
-
-        // Too few: p0009 is missing one lane's R2, so seven files where four lanes x two reads imply
-        // eight.
-        Assert.Contains(
-            result.Errors,
-            error => error.Reference.EndsWith("p0009", StringComparison.Ordinal)
-                && error.Reason.Contains("expected 8 read files", StringComparison.Ordinal)
-                && error.Reason.Contains("found 7", StringComparison.Ordinal));
-
-        // Too many: p0050 carries an R2 in a single-read run. A surplus went unreported for two
-        // iterations, which is how another sample's reads sat unnoticed in a folder — the extra files
-        // had to have come from somewhere, so the count disagreeing upwards matters just as much.
-        Assert.Contains(
-            result.Errors,
-            error => error.Reference.EndsWith("p0050", StringComparison.Ordinal)
-                && error.Reason.Contains("expected 1 read files", StringComparison.Ordinal)
-                && error.Reason.Contains("found more: 2", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public void ASampleWithNoReadsAtAllIsNotReportedAsAShortfall()
-    {
-        // Zero is its own well-understood state, and over a hundred real folders are like this.
-        // Reporting it as a shortfall would bury the counts that actually disagree.
-        var result = Read();
-
-        Assert.DoesNotContain(
-            result.Errors,
-            error => error.Reference.EndsWith("p0002", StringComparison.Ordinal)
-                && error.Reason.Contains("read files", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public void APanelThatCannotBeResolvedLeavesTheSampleWithout()
+    public void ALibraryThatCannotBeResolvedLeavesTheRunSampleWithout()
     {
         // The mamma-print run's "MP_18_2024" has no MammaPrint row in this libraries table.
-        var runSample = Assert.Single(
-            Sample(Read(), "p0050").RunSamples);
+        Assert.Null(RunSample(Read(), MammaPrintRunId, "p0050").LibraryId);
+    }
 
-        Assert.Null(runSample.LibraryPreparation);
+    [Fact]
+    public void TwoLibraryRowsGivingTheSameIdAreReportedAndTheFirstIsKept()
+    {
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            // The same name and start date twice, spelled a little differently - one library to the
+            // table's reader, listed twice.
+            File.WriteAllText(Path.Join(directory, "LibrariesV250101.csv"), """
+                Panel;Text in parameters;Availability Date Range;Genes (*all coding regions covered)
+                HyperCap MOP;MMCI_MOP_2024a;1.1.2024 - 31.12.2025;BRCA1
+                HyperCap  MOP;MMCI_MOP_2024b;1.1.2024 - 31.12.2025;TP53
+                """);
+
+            var result = new MmciSequencingDataSource(RunsPath, directory, MappingPath).ReadRecords(default).Value;
+
+            var library = Assert.Single(result.Libraries);
+            Assert.Equal(new LibraryId("hypercap-mop-20240101"), library.Id);
+            Assert.Equal(["BRCA1"], library.Genes);
+            Assert.Contains(
+                result.Errors,
+                error => error.Reason.Contains("hypercap-mop-20240101", StringComparison.Ordinal)
+                    && error.Reason.Contains("more than once", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]
@@ -423,9 +355,8 @@ public sealed class MmciSequencingDataSourceTests
     }
 
     /// <summary>
-    /// The mapping table is the one auxiliary input that is not optional. Tolerating its absence
-    /// would store every sample with no predictive number, and on a re-ingest that absence is
-    /// persisted over the numbers already held — erasing the only field the patient data joins on.
+    /// The mapping table is the one auxiliary input that is not optional. Every ingest replaces the
+    /// stored mapping, so tolerating its absence would erase the only route the patient data joins on.
     /// </summary>
     [Fact]
     public void AMissingMappingTableRefusesTheIngestRatherThanErasingThePredictiveNumbers()
@@ -458,17 +389,17 @@ public sealed class MmciSequencingDataSourceTests
     }
 
     [Fact]
-    public void AMissingLibrariesTableCostsThePanelsAndNothingElse()
+    public void AMissingLibrariesTableCostsTheLibrariesAndNothingElse()
     {
         var result = new MmciSequencingDataSource(RunsPath, "no-such-libraries-directory", MappingPath)
             .ReadRecords(default);
 
         Assert.False(result.IsError);
-        Assert.Empty(result.Value.Panels);
-        Assert.NotEmpty(result.Value.Samples);
+        Assert.Empty(result.Value.Libraries);
+        Assert.Equal(3, result.Value.Runs.Count);
         Assert.All(
-            result.Value.Samples.SelectMany(sample => sample.RunSamples),
-            runSample => Assert.Null(runSample.LibraryPreparation));
+            result.Value.Runs.SelectMany(run => run.RunSamples),
+            runSample => Assert.Null(runSample.LibraryId));
     }
 
     [Fact]

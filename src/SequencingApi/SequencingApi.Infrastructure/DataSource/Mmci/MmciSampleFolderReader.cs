@@ -1,160 +1,62 @@
-using System.Text.RegularExpressions;
 using ErrorOr;
 using SequencingApi.Domain;
-using SequencingApi.Domain.Samples;
+using SequencingApi.Domain.Runs;
 
 namespace SequencingApi.Infrastructure.DataSource.Mmci;
 
 /// <summary>
-/// Reads one <c>Samples/&lt;predictive number&gt;/</c> folder into a <see cref="RunSample"/>: the read
-/// files, and the analysis of them where one exists.
+/// Reads the analysis in one <c>Samples/&lt;pseudonymized predictive number&gt;/</c> folder: which
+/// pipeline ran, against which reference, which kinds of output it left, and its quality metrics.
 /// </summary>
 /// <remarks>
-/// The folder, not the sample sheet, decides what this sample actually has. A folder may hold no
-/// reads at all (over a hundred do), and only MiSeq complete-runs carry an <c>Analysis/</c> — every
-/// other sample in the corpus is reads-only. Both are represented, neither is an error.
+/// Only MiSeq complete-runs carry an <c>Analysis/</c> — every other sample in the corpus is reads
+/// only, and has no analysis. That is represented, not an error. The reads themselves are not read:
+/// nothing the service stores comes from them.
 /// </remarks>
-internal static partial class MmciSampleFolderReader
+internal static class MmciSampleFolderReader
 {
-    private const string FastqFolder = "FASTQ";
     private const string AnalysisFolder = "Analysis";
 
     /// <summary>The pipeline that produced every analysis in this tree, named in its own reports.</summary>
     private const string PipelineName = "NextGENe";
 
-    public static (ErrorOr<RunSample> Sample, IReadOnlyList<string> Problems) Read(
-        string samplePath,
-        string runId,
-        MmciSampleSheetRow? sheetRow,
-        string rootPath)
-    {
-        var problems = new List<string>();
-        var files = ReadFastqFiles(samplePath, rootPath, problems);
-        var analyses = ReadAnalyses(samplePath, rootPath);
-
-        return (Build(runId, sheetRow, files, analyses), problems);
-    }
-
-    private static ErrorOr<RunSample> Build(
-        string runId,
-        MmciSampleSheetRow? sheetRow,
-        IReadOnlyList<SequencingFile> files,
-        IReadOnlyList<Analysis> analyses) =>
-        RunSample.Create(
-            runId,
-            sampleIndex: SampleIndex(files) ?? sheetRow?.Position,
-            sampleType: ParseSampleType(sheetRow?.SampleType),
-            // Counted from the files that arrived, not from the run's flowcell: a sample is not
-            // guaranteed to have reads on every lane the flowcell has.
-            laneCount: LaneCount(files),
-            // Filled in by the panel matcher, which needs the libraries table and the run date.
-            libraryPreparation: null,
-            files: files,
-            analyses: analyses);
-
     /// <summary>
-    /// The reads. Lane and read number come from the filename the demultiplexer stamped them into,
-    /// which is the only place they are recorded per file.
-    /// </summary>
-    /// <remarks>
-    /// A file is only this sample's if its own name says so. The pseudonymizer has spliced one
-    /// sample's id into another's filename in a handful of runs, leaving reads that belong to a
-    /// different sample sitting in this folder — and the folder alone cannot tell you that. Those are
-    /// reported and skipped rather than ingested under whoever's folder they happen to sit in, because
-    /// the alternative is serving one patient's reads under another's predictive number.
-    /// </remarks>
-    private static IReadOnlyList<SequencingFile> ReadFastqFiles(
-        string samplePath,
-        string rootPath,
-        List<string> problems)
-    {
-        var fastqPath = Path.Join(samplePath, FastqFolder);
-        var sampleId = Path.GetFileName(samplePath);
-        var files = new List<SequencingFile>();
-
-        foreach (var path in EnumerateFiles(fastqPath, "*.fastq.gz"))
-        {
-            var name = Path.GetFileName(path);
-            var match = FastqNamePattern().Match(name);
-
-            // Everything before the demultiplexer's `_S<n>_…` suffix is the id the file claims. Only
-            // checked when the suffix is actually present: without it there is nothing to compare.
-            if (match.Success
-                && !name[..match.Index].Equals(sampleId, StringComparison.OrdinalIgnoreCase))
-            {
-                problems.Add($"read file names a different sample and was skipped: {name}");
-                continue;
-            }
-
-            var file = SequencingFile.Create(
-                FileRole.Fastq,
-                RelativePath(path, rootPath),
-                format: "fastq.gz",
-                lane: match.Success ? MmciSourceValues.Int32(match.Groups["lane"].Value) : null,
-                read: match.Success ? MmciSourceValues.Int32(match.Groups["read"].Value) : null,
-                sizeBytes: SizeBytes(path));
-
-            if (!file.IsError)
-            {
-                files.Add(file.Value);
-            }
-        }
-
-        return [.. files.OrderBy(file => file.Path, StringComparer.Ordinal)];
-    }
-
-    /// <summary>
-    /// The analysis, when one was run. At most one per sample here: the tree holds a single
+    /// The analysis, when one was run, or null. At most one per sample here: the tree holds a single
     /// <c>Analysis/</c> folder, and everything in it is the output of one variant-calling pass.
     /// </summary>
-    private static IReadOnlyList<Analysis> ReadAnalyses(string samplePath, string rootPath)
+    public static Analysis? ReadAnalysis(string samplePath)
     {
         var analysisPath = Path.Join(samplePath, AnalysisFolder);
         if (!Directory.Exists(analysisPath))
         {
-            return [];
+            return null;
         }
 
-        var files = new List<SequencingFile>();
-        foreach (var path in EnumerateFiles(analysisPath, "*", recursive: true))
-        {
-            var name = Path.GetFileName(path);
-            var role = RoleOf(name);
-            if (role is null)
-            {
-                continue;
-            }
-
-            var file = SequencingFile.Create(
-                role.Value,
-                RelativePath(path, rootPath),
-                format: Format(name),
-                sizeBytes: SizeBytes(path));
-
-            if (!file.IsError)
-            {
-                files.Add(file.Value);
-            }
-        }
+        // In path order, so the roles come out in the same order on every ingest; the analysis keeps
+        // each role once, in the order first seen.
+        var roles = EnumerateFiles(analysisPath, "*", recursive: true)
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .Select(path => RoleOf(Path.GetFileName(path)))
+            .OfType<FileRole>()
+            .ToList();
 
         // A failed metrics parse costs the metrics, not the analysis: the alignment and variant files
         // are still real, and dropping them because one statistics line was malformed loses more.
         var quality = ReadQuality(analysisPath) is { IsError: false } parsed ? parsed.Value : null;
 
-        if (files.Count == 0 && quality is null)
+        if (roles.Count == 0 && quality is null)
         {
             // An Analysis folder holding nothing this model recognises is not an analysis.
-            return [];
+            return null;
         }
 
         var analysis = Analysis.Create(
-            AnalysisType.VariantCalling,
-            pipelineName: PipelineName,
+            PipelineName,
             referenceGenome: ReferenceGenome(analysisPath),
-            files: [.. files.OrderBy(file => file.Path, StringComparer.Ordinal)],
+            fileRoles: roles,
             quality: quality);
 
-        return analysis.IsError ? [] : [analysis.Value];
+        return analysis.IsError ? null : analysis.Value;
     }
 
     private static ErrorOr<QualityMetrics>? ReadQuality(string analysisPath)
@@ -225,7 +127,7 @@ internal static partial class MmciSampleFolderReader
     /// <summary>
     /// What an analysis output is, by filename. Anything unrecognised is skipped rather than stored as
     /// <c>Other</c>: the folder is full of logs, settings and intermediate tables that are not
-    /// artifacts anyone would ask for, and recording them would bury the ones that matter.
+    /// artifacts anyone would ask for, and recording them would claim formats nobody stored.
     /// </summary>
     private static FileRole? RoleOf(string fileName)
     {
@@ -253,7 +155,7 @@ internal static partial class MmciSampleFolderReader
         }
 
         // The tabular reports, but never the `_Statistics` summaries beside them (those are metric
-        // sources, and their numbers are stored as quality metrics rather than as a file reference)
+        // sources, and their numbers are stored as quality metrics rather than as a role)
         // and never the `_settings` dumps either — the pipeline writes one next to every report,
         // naming the .ini template it used. Recording those as reports tripled the variant-report
         // count and doubled the coverage-report count in the production corpus.
@@ -275,58 +177,6 @@ internal static partial class MmciSampleFolderReader
         return null;
     }
 
-    private static string? Format(string fileName) =>
-        fileName.EndsWith(".bam.bai", StringComparison.OrdinalIgnoreCase)
-            ? "bam.bai"
-            : Path.GetExtension(fileName).TrimStart('.') is { Length: > 0 } extension
-                ? extension
-                : null;
-
-    /// <summary>
-    /// The sample's number within the run, taken from the <c>_S&lt;n&gt;_</c> the demultiplexer stamps
-    /// into every read filename. Preferred over the sample sheet's row order because it is what the
-    /// instrument actually assigned.
-    /// </summary>
-    private static int? SampleIndex(IReadOnlyList<SequencingFile> files)
-    {
-        foreach (var file in files)
-        {
-            var match = FastqNamePattern().Match(Path.GetFileName(file.Path));
-            if (match.Success && MmciSourceValues.Int32(match.Groups["sample"].Value) is { } index and > 0)
-            {
-                return index;
-            }
-        }
-
-        return null;
-    }
-
-    private static int? LaneCount(IReadOnlyList<SequencingFile> files)
-    {
-        var lanes = files.Select(file => file.Lane).OfType<int>().Distinct().Count();
-        return lanes > 0 ? lanes : null;
-    }
-
-    private static SampleType? ParseSampleType(string? raw) => raw?.Trim().ToUpperInvariant() switch
-    {
-        "DNA" => Domain.SampleType.Dna,
-        "RNA" => Domain.SampleType.Rna,
-        // Only NextSeq sheets carry the column at all, so absent is the common case, not a fault.
-        _ => null,
-    };
-
-    private static long? SizeBytes(string path)
-    {
-        try
-        {
-            return new FileInfo(path).Length;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-    }
-
     private static string? ReadFirst(string directory, string pattern) =>
         EnumerateFiles(directory, pattern).OrderBy(path => path, StringComparer.Ordinal).FirstOrDefault() is { } path
             ? MmciSourceValues.ReadLegacyText(path)
@@ -341,7 +191,7 @@ internal static partial class MmciSampleFolderReader
 
         try
         {
-            // Case-insensitive so the same code finds `.FASTQ.GZ` on a case-sensitive Linux server.
+            // Case-insensitive so the same code finds `.BAM` on a case-sensitive Linux server.
             var options = new EnumerationOptions
             {
                 MatchCasing = MatchCasing.CaseInsensitive,
@@ -358,26 +208,4 @@ internal static partial class MmciSampleFolderReader
             return [];
         }
     }
-
-    /// <summary>
-    /// Paths are stored relative to the source root: they are references into a mounted tree, and an
-    /// absolute path would bake this host's mount point into every row in the database.
-    /// </summary>
-    private static string RelativePath(string path, string rootPath) =>
-        Path.GetRelativePath(rootPath, path).Replace('\\', '/');
-
-    /// <summary>
-    /// <c>&lt;name&gt;_S&lt;n&gt;_L00&lt;lane&gt;_R&lt;read&gt;_001.fastq.gz</c> — the demultiplexer's
-    /// naming, and the only record of which lane and which read of the pair a file holds.
-    /// </summary>
-    /// <remarks>
-    /// The lane segment is optional because some files simply do not carry one
-    /// (<c>&lt;name&gt;_S13_R1_001.fastq.gz</c>). Requiring it failed the whole match on those, which
-    /// threw away the read number the filename states perfectly clearly alongside the lane it does
-    /// not. An absent lane now costs the lane only.
-    /// </remarks>
-    [GeneratedRegex(
-        @"_S(?<sample>\d+)(_L(?<lane>\d+))?_R(?<read>\d+)_",
-        RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture)]
-    private static partial Regex FastqNamePattern();
 }

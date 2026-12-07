@@ -7,18 +7,6 @@ public interface IStronglyTypedId
 }
 
 /// <summary>
-/// Identity of a sequenced sample — the opaque <c>external_id</c> the source biobank knows it by,
-/// paired with an <c>id_scheme</c> on the aggregate that says which naming system it belongs to.
-/// MMCI's instance is the pseudonymized predictive number (<c>mmci_predictive_&lt;uuid&gt;</c>).
-/// The surrogate <c>sample_id</c> primary key proposed by the data report is a persistence concern
-/// and is not modelled here.
-/// </summary>
-public readonly record struct SampleId(string Value) : IStronglyTypedId
-{
-    public override string ToString() => Value;
-}
-
-/// <summary>
 /// Identity of a sequencing run / flowcell. MMCI's instance is the Illumina run-folder name
 /// (<c>&lt;YYMMDD&gt;_&lt;instrument&gt;_&lt;run#&gt;_&lt;flowcell&gt;</c>). The same run id can be
 /// discovered more than once in a source tree, so it doubles as the de-duplication key.
@@ -29,10 +17,26 @@ public readonly record struct SequencingRunId(string Value) : IStronglyTypedId
 }
 
 /// <summary>
-/// Identity of a target panel — the gene set and target regions a sample was enriched for. Shared
-/// by many samples, hence its own aggregate referenced by id.
+/// A sample's predictive number as the pseudonymizer replaced it - MMCI's
+/// <c>mmci_predictive_&lt;uuid&gt;</c>, the name of a sample folder in the run tree. Opaque, and
+/// named for what it is so that nobody mistakes it for a real identifier: the uploader builds the
+/// catalogue's sequencing identifiers from it and relies on it being pseudonymous.
 /// </summary>
-public readonly record struct PanelId(string Value) : IStronglyTypedId
+/// <remarks>
+/// It identifies a run-sample within its run, and a <see cref="PredictiveMappings.PredictiveMappingAggregate"/>
+/// entry, which is the only route from it to the real predictive number.
+/// </remarks>
+public readonly record struct PseudonymizedPredictiveNumber(string Value) : IStronglyTypedId
+{
+    public override string ToString() => Value;
+}
+
+/// <summary>
+/// Identity of a library - one row of a facility's libraries table: a protocol and the genes it
+/// covers. Computed by <see cref="Libraries.LibraryAggregate"/> from the name and the start of the
+/// availability window, so two versions of a panel with the same name stay apart.
+/// </summary>
+public readonly record struct LibraryId(string Value) : IStronglyTypedId
 {
     public override string ToString() => Value;
 }

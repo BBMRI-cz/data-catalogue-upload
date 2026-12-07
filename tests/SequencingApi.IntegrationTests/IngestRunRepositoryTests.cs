@@ -58,7 +58,13 @@ public sealed class IngestRunRepositoryTests
         ];
         await repository.FinishAsync(
             "run-1",
-            new IngestRecordsCommandResult(IngestedSamples: 3, IngestedRuns: 4, IngestedPanels: 5, ErrorCount: 2, errors),
+            new IngestRecordsCommandResult(
+                IngestedRuns: 3,
+                IngestedRunSamples: 4,
+                IngestedLibraries: 5,
+                IngestedMappingEntries: 6,
+                ErrorCount: 2,
+                Errors: errors),
             default);
 
         var latest = await new SqlIngestRunRepository(db.NewContext(), clock).GetLatestAsync(default);
@@ -67,9 +73,10 @@ public sealed class IngestRunRepositoryTests
         Assert.Equal(Started, latest.StartedAt);
         Assert.Equal(Started.AddMinutes(40), latest.FinishedAt);
         Assert.Null(latest.Failure);
-        Assert.Equal(3, latest.IngestedSamples);
-        Assert.Equal(4, latest.IngestedRuns);
-        Assert.Equal(5, latest.IngestedPanels);
+        Assert.Equal(3, latest.IngestedRuns);
+        Assert.Equal(4, latest.IngestedRunSamples);
+        Assert.Equal(5, latest.IngestedLibraries);
+        Assert.Equal(6, latest.IngestedMappingEntries);
         Assert.Equal(2, latest.ErrorCount);
         Assert.Equal(errors, latest.Errors);
     }
@@ -90,7 +97,7 @@ public sealed class IngestRunRepositoryTests
         Assert.NotNull(latest);
         Assert.Equal(Started.AddSeconds(1), latest.FinishedAt);
         Assert.Equal("sequencing data directory not found: /data/runs", latest.Failure);
-        Assert.Equal(0, latest.IngestedSamples);
+        Assert.Equal(0, latest.IngestedRuns);
         Assert.Empty(latest.Errors);
     }
 
@@ -104,7 +111,7 @@ public sealed class IngestRunRepositoryTests
         clock.Now = Started.AddMinutes(1);
         await repository.StartAsync("newer", default);
         clock.Now = Started.AddMinutes(2);
-        await repository.FinishAsync("older", new IngestRecordsCommandResult(0, 0, 0, 0, []), default);
+        await repository.FinishAsync("older", new IngestRecordsCommandResult(0, 0, 0, 0, 0, []), default);
 
         var latest = await new SqlIngestRunRepository(db.NewContext(), clock).GetLatestAsync(default);
 

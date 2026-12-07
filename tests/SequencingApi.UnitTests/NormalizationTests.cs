@@ -1,8 +1,6 @@
-using ErrorOr;
-using SequencingApi.Domain;
-using SequencingApi.Domain.Panels;
+using SequencingApi.Domain.Libraries;
+using SequencingApi.Domain.PredictiveMappings;
 using SequencingApi.Domain.Runs;
-using SequencingApi.Domain.Samples;
 using Xunit;
 
 namespace SequencingApi.UnitTests;
@@ -13,27 +11,25 @@ namespace SequencingApi.UnitTests;
 /// </summary>
 public sealed class NormalizationTests
 {
-    // --- sample identity -------------------------------------------------------------
+    // --- the pseudonym is opaque -----------------------------------------------------
 
     [Fact]
-    public void SampleTrimsExternalIdWithoutChangingCase() =>
+    public void RunSampleTrimsThePseudonymWithoutChangingCase() =>
         Assert.Equal(
             "mmci_predictive_AbC",
-            SampleAggregate.Create("  mmci_predictive_AbC  ", "mmci_predictive").Value.Id.Value);
+            RunSample.Create("  mmci_predictive_AbC  ").Value.PseudonymizedPredictiveNumber.Value);
 
     [Fact]
-    public void SampleLowercasesIdScheme() =>
+    public void MappingTrimsThePseudonymWithoutChangingCase() =>
         Assert.Equal(
-            "mmci_predictive",
-            SampleAggregate.Create("mmci_predictive_1", " MMCI_Predictive ").Value.IdScheme);
+            "mmci_predictive_AbC",
+            PredictiveMappingAggregate.Create("  mmci_predictive_AbC  ", "4-21").Value.PseudonymizedPredictiveNumber.Value);
 
     [Fact]
-    public void SampleTrimsBlankPredictiveNumberToNull() =>
-        Assert.Null(SampleAggregate
-            .Create("mmci_predictive_1", "mmci_predictive", predictiveNumber: "   ")
-            .Value.PredictiveNumber);
+    public void MappingTrimsThePredictiveNumber() =>
+        Assert.Equal("2029/5678", PredictiveMappingAggregate.Create("p0001", "  2029/5678 ").Value.PredictiveNumber);
 
-    // --- predictive key: every party writes the same number its own way --------------
+    // --- normalized predictive number: every party writes the same number its own way
 
     [Theory]
     [InlineData("2029/5678")]      // the biobank
@@ -47,19 +43,19 @@ public sealed class NormalizationTests
     [InlineData("29-5678")]
     [InlineData("29_5678")]
     [InlineData("  2029/5678  ")]
-    public void SamplePredictiveKeyIsTheSameForEveryWrittenFormOfTheNumber(string predictiveNumber) =>
-        Assert.Equal("2029-5678", SampleWithPredictiveNumber(predictiveNumber).PredictiveKey);
+    public void TheNormalizedPredictiveNumberIsTheSameForEveryWrittenFormOfTheNumber(string predictiveNumber) =>
+        Assert.Equal("2029-5678", Mapping(predictiveNumber).NormalizedPredictiveNumber);
 
     [Theory]
     [InlineData("2022/0846")]
     [InlineData("846-22")]
-    public void SamplePredictiveKeyDropsLeadingZeros(string predictiveNumber) =>
-        Assert.Equal("2022-846", SampleWithPredictiveNumber(predictiveNumber).PredictiveKey);
+    public void TheNormalizedPredictiveNumberDropsLeadingZeros(string predictiveNumber) =>
+        Assert.Equal("2022-846", Mapping(predictiveNumber).NormalizedPredictiveNumber);
 
     [Fact]
-    public void SamplePredictiveKeyReadsTheYearFirstWhenBothHalvesAreTwoDigits() =>
+    public void TheNormalizedPredictiveNumberReadsTheYearFirstWhenBothHalvesAreTwoDigits() =>
         // Ambiguous on its face; the pseudonymizer that produced these numbers read it this way.
-        Assert.Equal("2012-19", SampleWithPredictiveNumber("12-19").PredictiveKey);
+        Assert.Equal("2012-19", Mapping("12-19").NormalizedPredictiveNumber);
 
     [Theory]
     [InlineData("patient-4711")]
@@ -67,41 +63,19 @@ public sealed class NormalizationTests
     [InlineData("ST12-23")]
     [InlineData("2022_control1")]
     [InlineData("123")]
-    [InlineData("   ")]
-    public void SamplePredictiveKeyIsNullWithoutARecognisableForm(string predictiveNumber) =>
-        Assert.Null(SampleWithPredictiveNumber(predictiveNumber).PredictiveKey);
+    public void ANumberWithoutARecognisableFormHasNoNormalizedForm(string predictiveNumber) =>
+        Assert.Null(Mapping(predictiveNumber).NormalizedPredictiveNumber);
 
-    private static SampleAggregate SampleWithPredictiveNumber(string predictiveNumber) =>
-        SampleAggregate.Create("mmci_predictive_1", "mmci_predictive", predictiveNumber: predictiveNumber).Value;
+    private static PredictiveMappingAggregate Mapping(string predictiveNumber) =>
+        PredictiveMappingAggregate.Create("mmci_predictive_1", predictiveNumber).Value;
 
-    // --- run id is the de-duplication key, so both sides must canonicalise identically
+    // --- run id is the de-duplication key ----------------------------------------------
 
     [Theory]
     [InlineData("  240104_m02340_0399_lcbrw  ")]
     [InlineData("240104_M02340_0399_LCBRW")]
     public void RunIdIsTrimmedAndUpperCased(string rawRunId) =>
         Assert.Equal("240104_M02340_0399_LCBRW", SequencingRunAggregate.Create(rawRunId).Value.Id.Value);
-
-    [Fact]
-    public void RunSampleAndRunNormalizeRunIdIdentically() =>
-        Assert.Equal(
-            SequencingRunAggregate.Create(" 240104_M02340_0399_LCBRW ").Value.Id,
-            RunSample.Create("240104_m02340_0399_lcbrw").Value.RunId);
-
-    [Fact]
-    public void SampleRejectsDuplicateRunIdsThatDifferOnlyByCase()
-    {
-        var result = SampleAggregate.Create(
-            "mmci_predictive_1",
-            "mmci_predictive",
-            runSamples:
-            [
-                RunSample.Create("240430_M02340_0430_X").Value,
-                RunSample.Create(" 240430_m02340_0430_x ").Value,
-            ]);
-
-        AssertValidationError(result);
-    }
 
     // --- run text --------------------------------------------------------------------
 
@@ -135,66 +109,45 @@ public sealed class NormalizationTests
 
     [Fact]
     public void BlankRunTextBecomesNull() =>
-        Assert.Null(SequencingRunAggregate.Create("240104_M02340_0399_LCBRW", chemistry: "   ").Value.Chemistry);
+        Assert.Null(SequencingRunAggregate.Create("240104_M02340_0399_LCBRW", completionStatus: "   ").Value.CompletionStatus);
 
     // --- analysis --------------------------------------------------------------------
 
     [Fact]
     public void ReferenceGenomeKeepsItsCase() =>
-        Assert.Equal(
-            "GRCh37",
-            Analysis.Create(AnalysisType.VariantCalling, "NextGENe", referenceGenome: " GRCh37 ")
-                .Value.ReferenceGenome);
+        Assert.Equal("GRCh37", Analysis.Create("NextGENe", referenceGenome: " GRCh37 ").Value.ReferenceGenome);
 
     [Fact]
     public void PipelineNameLosesStrayWhitespace() =>
-        Assert.Equal(
-            "NextGENe V2",
-            Analysis.Create(AnalysisType.VariantCalling, "  NextGENe   V2 ").Value.PipelineName);
+        Assert.Equal("NextGENe V2", Analysis.Create("  NextGENe   V2 ").Value.PipelineName);
 
-    // --- files -----------------------------------------------------------------------
+    // --- library ---------------------------------------------------------------------
 
     [Fact]
-    public void SequencingFilePathIsTrimmed() =>
-        Assert.Equal("R1.fastq.gz", SequencingFile.Create(FileRole.Fastq, " R1.fastq.gz ").Value.Path);
+    public void LibraryGenesAreUpperCasedDedupedAndOrderPreserved() =>
+        Assert.Equal(
+            ["BRCA1", "BRCA2*"],
+            LibraryAggregate.Create("HyperCap", genes: ["brca1", " BRCA2* ", "  ", "BRCA1"]).Value.Genes);
 
     [Fact]
-    public void SequencingFileFormatIsLowerCased() =>
-        Assert.Equal(
-            "fastq.gz",
-            SequencingFile.Create(FileRole.Fastq, "R1.fastq.gz", format: " FASTQ.GZ ").Value.Format);
+    public void LibraryGenesDefaultToEmpty() =>
+        Assert.Empty(LibraryAggregate.Create("HyperCap").Value.Genes);
 
-    // --- library preparation ---------------------------------------------------------
+    [Fact]
+    public void LibraryNameLosesStrayWhitespace() =>
+        Assert.Equal("Hyper Cap", LibraryAggregate.Create(" Hyper   Cap ").Value.Name);
+
+    [Fact]
+    public void LibraryAbbreviationIsUpperCased() =>
+        Assert.Equal("MP", LibraryAggregate.Create("MammaPrint", abbreviation: " mp ").Value.Abbreviation);
+
+    [Fact]
+    public void LibraryMatchTextIsTrimmed() =>
+        Assert.Equal("MMCI_MOP_2024a", LibraryAggregate.Create("HyperCap", matchText: " MMCI_MOP_2024a ").Value.MatchText);
 
     [Fact]
     public void LibraryPrepKitLosesStrayWhitespace() =>
         Assert.Equal(
             "KAPA HyperPlus",
-            LibraryPreparation.Create(libraryPrepKit: " KAPA   HyperPlus ").Value.LibraryPrepKit);
-
-    // --- panel -----------------------------------------------------------------------
-
-    [Fact]
-    public void PanelGenesAreUpperCasedDedupedAndOrderPreserved() =>
-        Assert.Equal(
-            ["BRCA1", "BRCA2"],
-            PanelAggregate.Create("hypercap", "HyperCap", genes: ["brca1", " BRCA2 ", "  ", "BRCA1"]).Value.Genes);
-
-    [Fact]
-    public void PanelGenesDefaultToEmpty() =>
-        Assert.Empty(PanelAggregate.Create("hypercap", "HyperCap").Value.Genes);
-
-    [Fact]
-    public void PanelNameLosesStrayWhitespace() =>
-        Assert.Equal("Hyper Cap", PanelAggregate.Create("hypercap", " Hyper   Cap ").Value.Name);
-
-    [Fact]
-    public void PanelAbbreviationIsUpperCased() =>
-        Assert.Equal("MP", PanelAggregate.Create("mammaprint", "MammaPrint", abbreviation: " mp ").Value.Abbreviation);
-
-    private static void AssertValidationError<T>(ErrorOr<T> result)
-    {
-        Assert.True(result.IsError);
-        Assert.Equal(ErrorType.Validation, result.FirstError.Type);
-    }
+            LibraryAggregate.Create("HyperCap", libraryPrepKit: " KAPA   HyperPlus ").Value.LibraryPrepKit);
 }

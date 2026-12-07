@@ -25,18 +25,12 @@ public sealed class MmciMappingTableReaderTests
         var (table, problems) = MmciMappingTableReader.Read(Json);
 
         Assert.Empty(problems);
-        Assert.Equal(2, table.Count);
-        Assert.Equal("4-21", table.RealPredictiveNumber("mmci_predictive_40365e78-0d3f-49a1-9d5b-ab4f01f74f80"));
-        Assert.Equal("79-21", table.RealPredictiveNumber("mmci_predictive_99597ef6-6a6d-4223-b24f-7cde65d82bcf"));
-    }
-
-    [Fact]
-    public void AnUncoveredSampleIsAMissNotAFailure()
-    {
-        var (table, _) = MmciMappingTableReader.Read(Json);
-
-        // Routine: NextSeq samples in particular are often absent from the mapping.
-        Assert.Null(table.RealPredictiveNumber("mmci_predictive_unknown"));
+        Assert.Equal(
+            [
+                new MmciMappingEntry("mmci_predictive_40365e78-0d3f-49a1-9d5b-ab4f01f74f80", "4-21"),
+                new MmciMappingEntry("mmci_predictive_99597ef6-6a6d-4223-b24f-7cde65d82bcf", "79-21"),
+            ],
+            table.Entries);
     }
 
     [Fact]
@@ -52,7 +46,7 @@ public sealed class MmciMappingTableReaderTests
             """);
 
         // Taking the later one would attach the sequencing to whichever patient was written last.
-        Assert.Equal("1-21", table.RealPredictiveNumber("mmci_predictive_dup"));
+        Assert.Equal([new MmciMappingEntry("mmci_predictive_dup", "1-21")], table.Entries);
         Assert.Contains(problems, problem => problem.Contains("duplicate", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -68,8 +62,7 @@ public sealed class MmciMappingTableReaderTests
             }
             """);
 
-        Assert.Equal(1, table.Count);
-        Assert.Null(table.RealPredictiveNumber("mmci_predictive_a"));
+        Assert.Equal([new MmciMappingEntry("mmci_predictive_b", "5-21")], table.Entries);
         Assert.Single(problems);
     }
 

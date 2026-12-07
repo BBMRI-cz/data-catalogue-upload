@@ -350,12 +350,12 @@ public sealed class RunCatalogueSyncHandlerTests
                 ],
             },
         ]);
-        source.Sequencing["PRED1"] = SequencingWithOneRun(new SequencingRunDto
+        source.Sequencing["PRED1"] = SequencingWithOneRun(new RunSampleDto
         {
             RunId = "R1",
             Platform = "Illumina",
             InstrumentId = "M02340",
-            Analyses = [new AnalysisDto { PipelineName = "NextGENe", ReferenceGenome = "GRCh37" }],
+            Analysis = new AnalysisDto { PipelineName = "NextGENe", ReferenceGenome = "GRCh37" },
         });
         var catalogue = new FakeCatalogueGateway();
         var state = new InMemorySyncStateRepository();
@@ -384,8 +384,8 @@ public sealed class RunCatalogueSyncHandlerTests
             [
                 new SequencingSampleDto
                 {
-                    SampleId = "p0001",
-                    Runs = [new SequencingRunDto { RunId = "R1", Platform = "Illumina" }],
+                    PseudonymizedPredictiveNumber = "p0001",
+                    RunSamples = [new RunSampleDto { RunId = "R1", Platform = "Illumina" }],
                 },
             ],
         };
@@ -412,13 +412,13 @@ public sealed class RunCatalogueSyncHandlerTests
     public async Task ASampleSequencedOnlyForMammaPrintLosesItsPublishedSequencing()
     {
         var source = new FakeSourceDataGateway([SequencedPatient()]);
-        source.Sequencing["PRED1"] = SequencingWithOneRun(new SequencingRunDto { RunId = "R1", Platform = "Illumina" });
+        source.Sequencing["PRED1"] = SequencingWithOneRun(new RunSampleDto { RunId = "R1", Platform = "Illumina" });
         var state = new InMemorySyncStateRepository();
         await CreateHandler(source, new FakeCatalogueGateway(), state, new FakeSyncRunRepository())
             .Handle(new RunCatalogueSyncCommand(), CancellationToken.None);
 
         source.Sequencing["PRED1"] = SequencingWithOneRun(
-            new SequencingRunDto { RunId = "R1", Platform = "Illumina", SourceClass = "mamma-print" });
+            new RunSampleDto { RunId = "R1", Platform = "Illumina", SourceClass = "mamma-print" });
         var catalogue = new FakeCatalogueGateway();
         var result = await CreateHandler(source, catalogue, state, new FakeSyncRunRepository())
             .Handle(new RunCatalogueSyncCommand(), CancellationToken.None);
@@ -437,7 +437,7 @@ public sealed class RunCatalogueSyncHandlerTests
     public async Task SamplesSharingAPredictiveNumberAreSequencedOnceUnderTheTumour()
     {
         var source = new FakeSourceDataGateway([CasePatient()]);
-        source.Sequencing["PRED1"] = SequencingWithOneRun(new SequencingRunDto { RunId = "R1", Platform = "Illumina" });
+        source.Sequencing["PRED1"] = SequencingWithOneRun(new RunSampleDto { RunId = "R1", Platform = "Illumina" });
         var catalogue = new FakeCatalogueGateway();
         var state = new InMemorySyncStateRepository();
 
@@ -458,7 +458,7 @@ public sealed class RunCatalogueSyncHandlerTests
     public async Task ASecondRunOverASharedPredictiveNumberSendsNothing()
     {
         var source = new FakeSourceDataGateway([CasePatient()]);
-        source.Sequencing["PRED1"] = SequencingWithOneRun(new SequencingRunDto { RunId = "R1", Platform = "Illumina" });
+        source.Sequencing["PRED1"] = SequencingWithOneRun(new RunSampleDto { RunId = "R1", Platform = "Illumina" });
         var state = new InMemorySyncStateRepository();
         await Run(source, new FakeCatalogueGateway(), state);
 
@@ -477,12 +477,12 @@ public sealed class RunCatalogueSyncHandlerTests
     public async Task ASharedNumberThatTurnsMammaPrintOnlyIsDeletedUnderItsOwner()
     {
         var source = new FakeSourceDataGateway([CasePatient()]);
-        source.Sequencing["PRED1"] = SequencingWithOneRun(new SequencingRunDto { RunId = "R1", Platform = "Illumina" });
+        source.Sequencing["PRED1"] = SequencingWithOneRun(new RunSampleDto { RunId = "R1", Platform = "Illumina" });
         var state = new InMemorySyncStateRepository();
         await Run(source, new FakeCatalogueGateway(), state);
 
         source.Sequencing["PRED1"] = SequencingWithOneRun(
-            new SequencingRunDto { RunId = "R1", Platform = "Illumina", SourceClass = "mamma-print" });
+            new RunSampleDto { RunId = "R1", Platform = "Illumina", SourceClass = "mamma-print" });
         var catalogue = new FakeCatalogueGateway();
         await Run(source, catalogue, state);
 
@@ -498,7 +498,7 @@ public sealed class RunCatalogueSyncHandlerTests
     public async Task APatientWhoWithdrawsConsentHasTheSamplesTheExportNoLongerListsDeleted()
     {
         var source = new FakeSourceDataGateway([SequencedPatient()]);
-        source.Sequencing["PRED1"] = SequencingWithOneRun(new SequencingRunDto { RunId = "R1", Platform = "Illumina" });
+        source.Sequencing["PRED1"] = SequencingWithOneRun(new RunSampleDto { RunId = "R1", Platform = "Illumina" });
         var state = new InMemorySyncStateRepository();
         await Run(source, new FakeCatalogueGateway(), state);
 
@@ -533,10 +533,10 @@ public sealed class RunCatalogueSyncHandlerTests
         ],
     };
 
-    private static SequencingDto SequencingWithOneRun(SequencingRunDto run) => new()
+    private static SequencingDto SequencingWithOneRun(RunSampleDto run) => new()
     {
         PredictiveNumber = "PRED1",
-        Samples = [new SequencingSampleDto { SampleId = "p0001", Runs = [run] }],
+        Samples = [new SequencingSampleDto { PseudonymizedPredictiveNumber = "p0001", RunSamples = [run] }],
     };
 
     [Fact]
