@@ -24,13 +24,13 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.AnalysisEntity", b =>
                 {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
+                    b.Property<string>("RunId")
+                        .HasColumnType("text");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+                    b.Property<string>("PseudonymizedPredictiveNumber")
+                        .HasColumnType("text");
 
-                    b.Property<string>("AnalysisType")
+                    b.Property<string>("FileRoles")
                         .IsRequired()
                         .HasColumnType("text");
 
@@ -41,12 +41,7 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                     b.Property<string>("ReferenceGenome")
                         .HasColumnType("text");
 
-                    b.Property<long>("RunSampleId")
-                        .HasColumnType("bigint");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("RunSampleId");
+                    b.HasKey("RunId", "PseudonymizedPredictiveNumber");
 
                     b.ToTable("analysis", (string)null);
                 });
@@ -69,13 +64,16 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("FinishedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<int>("IngestedPanels")
+                    b.Property<int>("IngestedLibraries")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("IngestedMappingEntries")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("IngestedRunSamples")
                         .HasColumnType("integer");
 
                     b.Property<int>("IngestedRuns")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("IngestedSamples")
                         .HasColumnType("integer");
 
                     b.Property<DateTimeOffset>("StartedAt")
@@ -86,10 +84,23 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                     b.ToTable("ingest_run", (string)null);
                 });
 
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.LibraryPreparationEntity", b =>
+            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.LibraryEntity", b =>
                 {
-                    b.Property<long>("RunSampleId")
-                        .HasColumnType("bigint");
+                    b.Property<string>("LibraryId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Abbreviation")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("AvailableFrom")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("AvailableTo")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Genes")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<int?>("InputAmount")
                         .HasColumnType("integer");
@@ -103,7 +114,11 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                     b.Property<string>("LibraryPrepKit")
                         .HasColumnType("text");
 
-                    b.Property<string>("PanelId")
+                    b.Property<string>("MatchText")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<bool?>("PcrFree")
@@ -115,56 +130,39 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                     b.Property<bool?>("UmiPresent")
                         .HasColumnType("boolean");
 
-                    b.HasKey("RunSampleId");
+                    b.HasKey("LibraryId");
 
-                    b.HasIndex("PanelId");
-
-                    b.ToTable("library_preparation", (string)null);
+                    b.ToTable("library", (string)null);
                 });
 
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.PanelEntity", b =>
+            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.PredictiveMappingEntity", b =>
                 {
-                    b.Property<string>("PanelId")
+                    b.Property<string>("PseudonymizedPredictiveNumber")
                         .HasColumnType("text");
 
-                    b.Property<string>("Abbreviation")
+                    b.Property<string>("NormalizedPredictiveNumber")
                         .HasColumnType("text");
 
-                    b.Property<string>("Assay")
-                        .HasColumnType("text");
-
-                    b.Property<DateOnly?>("AvailableFrom")
-                        .HasColumnType("date");
-
-                    b.Property<DateOnly?>("AvailableTo")
-                        .HasColumnType("date");
-
-                    b.Property<string>("CatalogueCode")
-                        .HasColumnType("text");
-
-                    b.Property<string>("Genes")
+                    b.Property<string>("PredictiveNumber")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasColumnType("text");
+                    b.HasKey("PseudonymizedPredictiveNumber");
 
-                    b.Property<string>("TargetRegionsRef")
-                        .HasColumnType("text");
+                    b.HasIndex("NormalizedPredictiveNumber");
 
-                    b.Property<string>("Vendor")
-                        .HasColumnType("text");
+                    b.HasIndex("PredictiveNumber");
 
-                    b.HasKey("PanelId");
-
-                    b.ToTable("panel", (string)null);
+                    b.ToTable("predictive_mapping", (string)null);
                 });
 
             modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.QualityMetricsEntity", b =>
                 {
-                    b.Property<long>("AnalysisId")
-                        .HasColumnType("bigint");
+                    b.Property<string>("RunId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("PseudonymizedPredictiveNumber")
+                        .HasColumnType("text");
 
                     b.Property<double?>("MedianReadDepth")
                         .HasColumnType("double precision");
@@ -172,161 +170,37 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                     b.Property<int?>("ObservedReadLength")
                         .HasColumnType("integer");
 
-                    b.HasKey("AnalysisId");
+                    b.HasKey("RunId", "PseudonymizedPredictiveNumber");
 
                     b.ToTable("quality_metrics", (string)null);
                 });
 
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.RunReadEntity", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
-
-                    b.Property<bool>("IsIndexedRead")
-                        .HasColumnType("boolean");
-
-                    b.Property<int>("NumCycles")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("Position")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("RunId")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("RunId", "Position")
-                        .IsUnique();
-
-                    b.ToTable("run_read", (string)null);
-                });
-
             modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.RunSampleEntity", b =>
                 {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
-
-                    b.Property<int?>("LaneCount")
-                        .HasColumnType("integer");
-
                     b.Property<string>("RunId")
-                        .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<string>("SampleExternalId")
-                        .IsRequired()
+                    b.Property<string>("PseudonymizedPredictiveNumber")
                         .HasColumnType("text");
 
-                    b.Property<int?>("SampleIndex")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("SampleType")
+                    b.Property<string>("LibraryClue")
                         .HasColumnType("text");
 
-                    b.HasKey("Id");
+                    b.Property<string>("LibraryId")
+                        .HasColumnType("text");
 
-                    b.HasIndex("RunId");
+                    b.HasKey("RunId", "PseudonymizedPredictiveNumber");
 
-                    b.HasIndex("SampleExternalId", "RunId")
-                        .IsUnique();
+                    b.HasIndex("LibraryId");
+
+                    b.HasIndex("PseudonymizedPredictiveNumber");
 
                     b.ToTable("run_sample", (string)null);
-                });
-
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.SampleEntity", b =>
-                {
-                    b.Property<string>("ExternalId")
-                        .HasColumnType("text");
-
-                    b.Property<string>("IdScheme")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("PredictiveKey")
-                        .HasColumnType("text");
-
-                    b.Property<string>("PredictiveNumber")
-                        .HasColumnType("text");
-
-                    b.HasKey("ExternalId");
-
-                    b.HasIndex("IdScheme");
-
-                    b.HasIndex("PredictiveKey");
-
-                    b.HasIndex("PredictiveNumber");
-
-                    b.ToTable("sample", (string)null);
-                });
-
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.SequencingFileEntity", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
-
-                    b.Property<long?>("AnalysisId")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("Checksum")
-                        .HasColumnType("text");
-
-                    b.Property<string>("Format")
-                        .HasColumnType("text");
-
-                    b.Property<int?>("Lane")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Path")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int?>("Read")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Role")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<long?>("RunSampleId")
-                        .HasColumnType("bigint");
-
-                    b.Property<long?>("SizeBytes")
-                        .HasColumnType("bigint");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("AnalysisId");
-
-                    b.HasIndex("Role");
-
-                    b.HasIndex("RunSampleId");
-
-                    b.ToTable("sequencing_file", null, t =>
-                        {
-                            t.HasCheckConstraint("CK_sequencing_file_single_owner", "(\"RunSampleId\" IS NULL) <> (\"AnalysisId\" IS NULL)");
-                        });
                 });
 
             modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.SequencingRunEntity", b =>
                 {
                     b.Property<string>("RunId")
-                        .HasColumnType("text");
-
-                    b.Property<string>("Assay")
-                        .HasColumnType("text");
-
-                    b.Property<string>("Chemistry")
                         .HasColumnType("text");
 
                     b.Property<long?>("ClusterCountPassingFilter")
@@ -353,9 +227,6 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                     b.Property<string>("InstrumentId")
                         .HasColumnType("text");
 
-                    b.Property<string>("InstrumentModel")
-                        .HasColumnType("text");
-
                     b.Property<int?>("LaneCount")
                         .HasColumnType("integer");
 
@@ -368,19 +239,10 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                     b.Property<string>("Platform")
                         .HasColumnType("text");
 
-                    b.Property<string>("ReagentKit")
-                        .HasColumnType("text");
-
                     b.Property<DateOnly?>("RunDate")
                         .HasColumnType("date");
 
-                    b.Property<int?>("RunNumber")
-                        .HasColumnType("integer");
-
                     b.Property<string>("SourceClass")
-                        .HasColumnType("text");
-
-                    b.Property<string>("Workflow")
                         .HasColumnType("text");
 
                     b.HasKey("RunId");
@@ -393,17 +255,8 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.AnalysisEntity", b =>
                 {
                     b.HasOne("SequencingApi.Infrastructure.Persistence.Entities.RunSampleEntity", null)
-                        .WithMany("Analyses")
-                        .HasForeignKey("RunSampleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.LibraryPreparationEntity", b =>
-                {
-                    b.HasOne("SequencingApi.Infrastructure.Persistence.Entities.RunSampleEntity", null)
-                        .WithOne("LibraryPreparation")
-                        .HasForeignKey("SequencingApi.Infrastructure.Persistence.Entities.LibraryPreparationEntity", "RunSampleId")
+                        .WithOne("Analysis")
+                        .HasForeignKey("SequencingApi.Infrastructure.Persistence.Entities.AnalysisEntity", "RunId", "PseudonymizedPredictiveNumber")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
@@ -412,66 +265,33 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                 {
                     b.HasOne("SequencingApi.Infrastructure.Persistence.Entities.AnalysisEntity", null)
                         .WithOne("Quality")
-                        .HasForeignKey("SequencingApi.Infrastructure.Persistence.Entities.QualityMetricsEntity", "AnalysisId")
+                        .HasForeignKey("SequencingApi.Infrastructure.Persistence.Entities.QualityMetricsEntity", "RunId", "PseudonymizedPredictiveNumber")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.RunReadEntity", b =>
+            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.RunSampleEntity", b =>
                 {
                     b.HasOne("SequencingApi.Infrastructure.Persistence.Entities.SequencingRunEntity", null)
-                        .WithMany("Reads")
+                        .WithMany("RunSamples")
                         .HasForeignKey("RunId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.RunSampleEntity", b =>
-                {
-                    b.HasOne("SequencingApi.Infrastructure.Persistence.Entities.SampleEntity", null)
-                        .WithMany("RunSamples")
-                        .HasForeignKey("SampleExternalId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.SequencingFileEntity", b =>
-                {
-                    b.HasOne("SequencingApi.Infrastructure.Persistence.Entities.AnalysisEntity", null)
-                        .WithMany("Files")
-                        .HasForeignKey("AnalysisId")
-                        .OnDelete(DeleteBehavior.Cascade);
-
-                    b.HasOne("SequencingApi.Infrastructure.Persistence.Entities.RunSampleEntity", null)
-                        .WithMany("Files")
-                        .HasForeignKey("RunSampleId")
-                        .OnDelete(DeleteBehavior.Cascade);
-                });
-
             modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.AnalysisEntity", b =>
                 {
-                    b.Navigation("Files");
-
                     b.Navigation("Quality");
                 });
 
             modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.RunSampleEntity", b =>
                 {
-                    b.Navigation("Analyses");
-
-                    b.Navigation("Files");
-
-                    b.Navigation("LibraryPreparation");
-                });
-
-            modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.SampleEntity", b =>
-                {
-                    b.Navigation("RunSamples");
+                    b.Navigation("Analysis");
                 });
 
             modelBuilder.Entity("SequencingApi.Infrastructure.Persistence.Entities.SequencingRunEntity", b =>
                 {
-                    b.Navigation("Reads");
+                    b.Navigation("RunSamples");
                 });
 #pragma warning restore 612, 618
         }
