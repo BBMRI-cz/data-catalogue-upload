@@ -1,17 +1,15 @@
 using ErrorOr;
 using SequencingApi.Domain.Common;
 
-namespace SequencingApi.Domain.Samples;
+namespace SequencingApi.Domain.Runs;
 
 /// <summary>
-/// A bioinformatic analysis of one sample's reads from one run: what pipeline ran, against which
-/// reference, and what it produced — files and quality metrics.
+/// The bioinformatic analysis of one run-sample's reads: what pipeline ran, against which reference,
+/// which kinds of output it produced, and how well the sequencing behind it worked.
 /// </summary>
 /// <remarks>
-/// Deliberately has no identifier of its own. The sources carry no analysis id, so minting one
-/// would mean inventing a rule (derive it from the path? from run plus sample?) purely to give a
-/// child a key it is never addressed by. If an analysis ever needs to be addressed directly, the
-/// persistence layer can assign a surrogate key then.
+/// At most one per run-sample, and identified by it: the sources carry no analysis id, and MMCI's
+/// tree holds a single <c>Analysis/</c> folder per sample folder.
 /// <para>
 /// Pipeline-agnostic: any variant caller fits, because the vendor-specific parts stay in the
 /// ingestion adapter and only <see cref="PipelineName"/> records which one it was.
@@ -19,14 +17,11 @@ namespace SequencingApi.Domain.Samples;
 /// </remarks>
 public sealed record Analysis : ValueObject
 {
-    // Internal (not private) so the persistence mapper can reconstitute loaded rows; the public
-    // creation path stays Create. A record's implicit parameterless constructor would otherwise be
-    // public and let callers bypass Create entirely.
-    internal Analysis()
+    // Private, so Create is the only way to make one: nothing reads one back from storage, because
+    // the readers project rows straight into the Application's read models.
+    private Analysis()
     {
     }
-
-    public required AnalysisType AnalysisType { get; init; }
 
     /// <summary>The pipeline that produced this. Required — an analysis with no pipeline is not one.</summary>
     public required string PipelineName { get; init; }
@@ -39,11 +34,15 @@ public sealed record Analysis : ValueObject
 
     // ponytail: individual variant records are deliberately not modelled — the data catalogue
     // consumes none of them, and they would be by far the largest table in the service. Analyses
-    // reference their variant calls as files (FileRole.Vcf / VariantReport) and summarise them in
-    // Qc. Add a Variant entity the day something actually queries variants.
+    // record that they produced variant calls as a role (FileRole.Vcf / VariantReport). Add a Variant
+    // entity the day something actually queries variants.
 
-    /// <summary>Files this analysis produced — alignments, variant calls, reports.</summary>
-    public IReadOnlyList<SequencingFile> Files { get; init; } = [];
+    /// <summary>
+    /// Each kind of output the analysis produced, once, in the order first given. Only the roles are
+    /// kept, never the files' paths, sizes or checksums: the catalogue's data formats are built from
+    /// the roles, and nothing reads the files.
+    /// </summary>
+    public IReadOnlyList<FileRole> FileRoles { get; init; } = [];
 
     /// <summary>
     /// How well the sequencing behind this analysis worked, when the pipeline reported it. This is
@@ -53,10 +52,9 @@ public sealed record Analysis : ValueObject
     public QualityMetrics? Quality { get; init; }
 
     public static ErrorOr<Analysis> Create(
-        AnalysisType analysisType,
         string pipelineName,
         string? referenceGenome = null,
-        IReadOnlyList<SequencingFile>? files = null,
+        IEnumerable<FileRole>? fileRoles = null,
         QualityMetrics? quality = null)
     {
         if (Normalize.Collapse(pipelineName) is not { } cleanPipelineName)
@@ -66,10 +64,9 @@ public sealed record Analysis : ValueObject
 
         return new Analysis
         {
-            AnalysisType = analysisType,
             PipelineName = cleanPipelineName,
             ReferenceGenome = Normalize.Text(referenceGenome),
-            Files = files ?? [],
+            FileRoles = fileRoles is null ? [] : [.. fileRoles.Distinct()],
             Quality = quality,
         };
     }
