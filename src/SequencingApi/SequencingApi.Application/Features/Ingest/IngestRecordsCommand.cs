@@ -15,22 +15,22 @@ internal sealed class IngestRecordsCommandHandler
     : ICommandHandler<IngestRecordsCommand, ErrorOr<IngestRecordsCommandResult>>
 {
     private readonly ISequencingDataSource _source;
-    private readonly ISampleRepository _samples;
     private readonly ISequencingRunRepository _runs;
-    private readonly IPanelRepository _panels;
+    private readonly ILibraryRepository _libraries;
+    private readonly IPredictiveMappingRepository _mappings;
     private readonly IIngestRunRepository _ingests;
 
     public IngestRecordsCommandHandler(
         ISequencingDataSource source,
-        ISampleRepository samples,
         ISequencingRunRepository runs,
-        IPanelRepository panels,
+        ILibraryRepository libraries,
+        IPredictiveMappingRepository mappings,
         IIngestRunRepository ingests)
     {
         _source = source;
-        _samples = samples;
         _runs = runs;
-        _panels = panels;
+        _libraries = libraries;
+        _mappings = mappings;
         _ingests = ingests;
     }
 
@@ -52,7 +52,7 @@ internal sealed class IngestRecordsCommandHandler
         var result = read.Value;
 
         // The source is walked in full every time, so what it no longer holds is genuinely gone —
-        // and saving alone only ever adds and replaces, which would serve a withdrawn run or sample
+        // and saving alone only ever adds and replaces, which would serve a withdrawn run or library
         // for ever. Clearing first makes the database a copy of the source rather than the union of
         // every source it has ever seen.
         //
@@ -62,22 +62,27 @@ internal sealed class IngestRecordsCommandHandler
         // partial database where it used to leave a stale one. Acceptable while the ingest is
         // weekly and re-runnable; the fix if that changes is one transaction spanning both, at the
         // cost of the per-batch isolation that keeps one bad record from rolling back the run.
-        await _panels.DeleteAllPanelsAsync(cancellationToken);
+        await _libraries.DeleteAllLibrariesAsync(cancellationToken);
+        await _mappings.DeleteAllMappingsAsync(cancellationToken);
         await _runs.DeleteAllRunsAsync(cancellationToken);
-        await _samples.DeleteAllSamplesAsync(cancellationToken);
 
         // Saved dependency-first for readability only: the aggregates reference each other by id with
         // no foreign keys, precisely so ingest order is never load-bearing.
-        var panelErrors = await _panels.SavePanelsAsync(result.Panels, cancellationToken);
+        var libraryErrors = await _libraries.SaveLibrariesAsync(result.Libraries, cancellationToken);
+        var mappingErrors = await _mappings.SaveMappingsAsync(result.PredictiveMappings, cancellationToken);
         var runErrors = await _runs.SaveRunsAsync(result.Runs, cancellationToken);
-        var sampleErrors = await _samples.SaveSamplesAsync(result.Samples, cancellationToken);
+
+        // A run that failed to persist takes its run-samples with it.
+        var failedRuns = runErrors.Select(error => error.Reference).ToHashSet(StringComparer.Ordinal);
+        var savedRuns = result.Runs.Where(run => !failedRuns.Contains(run.Id.Value)).ToList();
 
         // Read problems and per-record persistence failures are both reported, not fatal.
-        var errors = result.Errors.Concat(panelErrors).Concat(runErrors).Concat(sampleErrors).ToList();
+        var errors = result.Errors.Concat(libraryErrors).Concat(mappingErrors).Concat(runErrors).ToList();
         var ingest = new IngestRecordsCommandResult(
-            IngestedSamples: result.Samples.Count - sampleErrors.Count,
-            IngestedRuns: result.Runs.Count - runErrors.Count,
-            IngestedPanels: result.Panels.Count - panelErrors.Count,
+            IngestedRuns: savedRuns.Count,
+            IngestedRunSamples: savedRuns.Sum(run => run.RunSamples.Count),
+            IngestedLibraries: result.Libraries.Count - libraryErrors.Count,
+            IngestedMappingEntries: result.PredictiveMappings.Count - mappingErrors.Count,
             ErrorCount: errors.Count,
             Errors: errors);
         await _ingests.FinishAsync(ingestId, ingest, cancellationToken);

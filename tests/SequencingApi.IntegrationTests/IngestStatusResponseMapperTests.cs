@@ -26,11 +26,12 @@ public sealed class IngestStatusResponseMapperTests
                 Started,
                 Started.AddMinutes(40),
                 "sequencing data directory not found",
-                IngestedSamples: 3,
-                IngestedRuns: 4,
-                IngestedPanels: 5,
-                ErrorCount: 6,
-                [new RecordReadError("sample_sheet", "RUN_1", "sample folder absent from the sheet")])));
+                IngestedRuns: 3,
+                IngestedRunSamples: 4,
+                IngestedLibraries: 5,
+                IngestedMappingEntries: 6,
+                ErrorCount: 7,
+                Errors: [new RecordReadError("sample_sheet", "RUN_1", "sample folder absent from the sheet")])));
 
         Assert.True(response.Running);
         var run = response.LastRun!;
@@ -38,10 +39,11 @@ public sealed class IngestStatusResponseMapperTests
         Assert.Equal(Started, run.StartedAt);
         Assert.Equal(Started.AddMinutes(40), run.FinishedAt);
         Assert.Equal("sequencing data directory not found", run.Failure);
-        Assert.Equal(3, run.IngestedSamples);
-        Assert.Equal(4, run.IngestedRuns);
-        Assert.Equal(5, run.IngestedPanels);
-        Assert.Equal(6, run.ErrorCount);
+        Assert.Equal(3, run.IngestedRuns);
+        Assert.Equal(4, run.IngestedRunSamples);
+        Assert.Equal(5, run.IngestedLibraries);
+        Assert.Equal(6, run.IngestedMappingEntries);
+        Assert.Equal(7, run.ErrorCount);
         var error = Assert.Single(run.Errors);
         Assert.Equal("sample_sheet", error.Source);
         Assert.Equal("RUN_1", error.Reference);

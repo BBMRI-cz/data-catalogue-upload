@@ -7,9 +7,10 @@ public sealed class IngestRunEntity
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
     public string? Failure { get; set; }
-    public int IngestedSamples { get; set; }
     public int IngestedRuns { get; set; }
-    public int IngestedPanels { get; set; }
+    public int IngestedRunSamples { get; set; }
+    public int IngestedLibraries { get; set; }
+    public int IngestedMappingEntries { get; set; }
     public int ErrorCount { get; set; }
 
     /// <summary>

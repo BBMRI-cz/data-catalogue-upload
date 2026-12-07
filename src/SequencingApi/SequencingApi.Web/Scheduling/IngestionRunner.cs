@@ -73,10 +73,11 @@ internal sealed class IngestionRunner
             var result = await sender.Send(new IngestRecordsCommand(), cancellationToken);
             result.Switch(
                 ingest => _logger.LogInformation(
-                    "Ingestion complete: {IngestedSamples} samples, {Runs} runs, {Panels} panels ingested, {ErrorCount} problems reported.",
-                    ingest.IngestedSamples,
+                    "Ingestion complete: {Runs} runs, {RunSamples} run-samples, {Libraries} libraries, {MappingEntries} mapping entries ingested, {ErrorCount} problems reported.",
                     ingest.IngestedRuns,
-                    ingest.IngestedPanels,
+                    ingest.IngestedRunSamples,
+                    ingest.IngestedLibraries,
+                    ingest.IngestedMappingEntries,
                     ingest.ErrorCount),
                 errors => _logger.LogError(
                     "Ingestion failed: {Errors}",

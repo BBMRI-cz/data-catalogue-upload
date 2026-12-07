@@ -1,5 +1,7 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
+using SequencingApi.Application.Abstractions.DataSource;
+using SequencingApi.Web.Endpoints;
 using Xunit;
 
 namespace SequencingApi.IntegrationTests;
@@ -25,7 +27,31 @@ public sealed class AdminEndpointTests
     }
 
     [Fact]
-    public async Task PostIngestsTheTreeInTheBackgroundAndGetReportsTheCounts()
+    public async Task PostIngestsInTheBackgroundAndGetReportsTheCountsPerTable()
+    {
+        var problem = new RecordReadError("held", "Samples/p0002", "sample folder holds something odd");
+        var source = new HeldSequencingDataSource(records: SequencingFixtures.Corpus(problem));
+        using var database = new TempSqliteFile();
+        using var root = new WebApplicationFactory<Program>();
+        using var client = SqliteWebHost.Configure(root, database.Path, source: source).CreateClient();
+
+        var run = await AdminIngest.IngestAndWaitAsync(client);
+
+        Assert.NotNull(run.FinishedAt);
+        Assert.Null(run.Failure);
+        Assert.Equal(2, run.IngestedRuns);
+        Assert.Equal(5, run.IngestedRunSamples);
+        Assert.Equal(1, run.IngestedLibraries);
+        Assert.Equal(4, run.IngestedMappingEntries);
+
+        // The reader's problems are reported, and the count is the length of that list.
+        var error = Assert.Single(run.Errors);
+        Assert.Equal(new IngestErrorResponse("held", "Samples/p0002", "sample folder holds something odd"), error);
+        Assert.Equal(1, run.ErrorCount);
+    }
+
+    [Fact]
+    public async Task PostIngestsTheTreeAndGetReportsTheCounts()
     {
         using var database = new TempSqliteFile();
         using var root = new WebApplicationFactory<Program>();
@@ -33,11 +59,11 @@ public sealed class AdminEndpointTests
 
         var run = await AdminIngest.IngestAndWaitAsync(client);
 
-        Assert.NotNull(run.FinishedAt);
         Assert.Null(run.Failure);
-        Assert.Equal(4, run.IngestedSamples);
         Assert.Equal(3, run.IngestedRuns);
-        Assert.Equal(2, run.IngestedPanels);
+        Assert.Equal(7, run.IngestedRunSamples);
+        Assert.Equal(2, run.IngestedLibraries);
+        Assert.Equal(3, run.IngestedMappingEntries);
         Assert.NotEmpty(run.Errors);
         Assert.Equal(run.ErrorCount, run.Errors.Count);
     }
@@ -82,6 +108,6 @@ public sealed class AdminEndpointTests
 
         Assert.Equal($"sequencing data directory not found: {missing}", run.Failure);
         Assert.NotNull(run.FinishedAt);
-        Assert.Equal(0, run.IngestedSamples);
+        Assert.Equal(0, run.IngestedRuns);
     }
 }

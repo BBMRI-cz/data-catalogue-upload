@@ -13,8 +13,9 @@ public sealed record IngestRun(
     DateTimeOffset StartedAt,
     DateTimeOffset? FinishedAt,
     string? Failure,
-    int IngestedSamples,
     int IngestedRuns,
-    int IngestedPanels,
+    int IngestedRunSamples,
+    int IngestedLibraries,
+    int IngestedMappingEntries,
     int ErrorCount,
     IReadOnlyList<RecordReadError> Errors);
