@@ -1,6 +1,7 @@
 using Uploader.Application.Abstractions;
 using Uploader.Application.Dtos;
 using Uploader.Application.Mapping;
+using Uploader.Domain.Common;
 using Uploader.Infrastructure.Configuration;
 using Uploader.Infrastructure.Http;
 using Xunit;
@@ -121,6 +122,31 @@ public sealed class SequencingFetchTests
 
         // No source states this, so it stays null rather than being invented.
         Assert.Null(analysis.AlgorithmsUsed);
+    }
+
+    /// <summary>
+    /// The recorded run serves its build as NextGENe's reference path writes it, <c>v37</c>; before
+    /// the switch to the extraction engine the sequencing API served <c>GRCh37</c>. Both must publish
+    /// the same rows: a save replaces the whole row, so a raw build that found no term would erase the
+    /// reference genome from every published row, and a row that came out differently would be sent
+    /// again for nothing.
+    /// </summary>
+    [Fact]
+    public async Task TheRawBuildPublishesTheSameRowsAsTheTermItNames()
+    {
+        const string RawBuild = "\"reference_genome\": \"v37\"";
+        var recorded = RecordedResponse.Sequencing();
+        Assert.Contains(RawBuild, recorded, StringComparison.Ordinal);
+        var rawMisses = new List<UnmappedValue>();
+        var termMisses = new List<UnmappedValue>();
+
+        var fromRawBuild = await FetchAsync(recorded, rawMisses);
+        var fromTerm = await FetchAsync(
+            recorded.Replace(RawBuild, "\"reference_genome\": \"GRCh37\"", StringComparison.Ordinal), termMisses);
+
+        Assert.Equal(Fingerprint.Of(fromTerm), Fingerprint.Of(fromRawBuild));
+        Assert.Equal(termMisses, rawMisses);
+        Assert.DoesNotContain(rawMisses, miss => miss.Field == OntologyFields.ReferenceGenomeUsed);
     }
 
     /// <summary>

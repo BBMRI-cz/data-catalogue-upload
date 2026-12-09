@@ -243,7 +243,9 @@ library, analysis, quality).
 
 Fixtures live in `tests/Uploader.IntegrationTests/TestData/` and are served by `RecordedResponse`, which owns
 the stub factory as well as one accessor per fixture. They are **recorded, not hand-written**: run the source
-service's own `WebApplicationFactory` over its committed `TestData` tree and dump the body. Refresh from the
+service's own `WebApplicationFactory` over its committed `TestData` tree and dump the body. The one exception is
+a value the uploader must read before its source serves it, which is edited in by hand and named on the fixture's
+`RecordedResponse` accessor (the sequencing body's `v37` reference build); keep it when refreshing. Refresh from the
 real API when a parity test fails - that is the moment to decide what a new field maps to. Two things these
 deliberately do not do: reflect over the source service's response records (that would couple the two services'
 assemblies) and put `[JsonUnmappedMemberHandling(Disallow)]` on the DTOs (type-level, so production would throw

@@ -281,13 +281,19 @@ public sealed class RuleMappingTableTests
 
     /// <summary>
     /// The ontology carries the bare builds, but the pipelines write aliases (<c>hg19</c>,
-    /// <c>hg38</c>) that are not terms.
+    /// <c>hg38</c>) that are not terms, and an extraction file picks the build out of NextGENe's
+    /// reference path (<c>Human_v37p10_dbsnp135</c>) as <c>v37</c> or <c>v38</c>.
     /// </summary>
     [Theory]
     [InlineData("hg19", "GRCh37")]
     [InlineData("grch37", "GRCh37")]
     [InlineData(" HG38 ", "GRCh38")]
+    [InlineData("grch38", "GRCh38")]
     [InlineData("GRCh38", "GRCh38")]
+    [InlineData("v37", "GRCh37")]
+    [InlineData(" V37 ", "GRCh37")]
+    [InlineData("v38", "GRCh38")]
+    [InlineData("V38\t", "GRCh38")]
     public void AReferenceGenomeAliasBecomesItsBuild(string alias, string term) =>
         Assert.Equal(MappingAnswer.Mapped(term), Lookup(OntologyFields.ReferenceGenomeUsed, alias));
 

@@ -6,14 +6,19 @@ namespace Uploader.IntegrationTests;
 /// <summary>
 /// A recorded source-API payload plus the HTTP plumbing to serve it, so tests can drive the real
 /// <c>HttpSourceDataGateway</c> without any source service running. Each fixture under
-/// <c>TestData/</c> is a body the corresponding API actually served.
+/// <c>TestData/</c> is a body the corresponding API actually served, except a value the uploader must
+/// read before its source serves it, which is edited in by hand and named on the fixture's accessor.
 /// </summary>
 internal static class RecordedResponse
 {
     /// <summary>The recorded <c>GET /patients</c> body.</summary>
     public static string Patients() => Json("patients-response.json");
 
-    /// <summary>The recorded <c>GET /sequencing?predictive_number=4-21</c> body.</summary>
+    /// <summary>
+    /// The recorded <c>GET /sequencing?predictive_number=4-21</c> body, with its reference build
+    /// edited to <c>v37</c>, as the sequencing API serves it once it reads through an extraction file;
+    /// today's reader serves <c>GRCh37</c>. Keep the edit when refreshing the body before that switch.
+    /// </summary>
     public static string Sequencing() => Json("sequencing-response.json");
 
     /// <summary>The recorded body for a predictive number the sequencing API does not know.</summary>

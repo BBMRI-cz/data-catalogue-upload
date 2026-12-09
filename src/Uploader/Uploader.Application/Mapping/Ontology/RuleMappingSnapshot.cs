@@ -248,12 +248,14 @@ public sealed class RuleMappingSnapshot : IMappingSnapshot
 
     /// <summary>
     /// <c>Analysis.ReferenceGenomeUsed</c>. The ontology carries the bare builds and their patch
-    /// releases, but the pipelines write aliases (<c>hg19</c>, <c>hg38</c>) that are not terms.
+    /// releases, but the pipelines write aliases (<c>hg19</c>, <c>hg38</c>) that are not terms, and an
+    /// extraction file picks the build out of NextGENe's reference path
+    /// (<c>Human_v37p10_dbsnp135</c>) as <c>v37</c> or <c>v38</c>.
     /// </summary>
     private static string? ReferenceGenome(string alias) => alias.Trim().ToLowerInvariant() switch
     {
-        "grch37" or "hg19" => "GRCh37",
-        "grch38" or "hg38" => "GRCh38",
+        "grch37" or "hg19" or "v37" => "GRCh37",
+        "grch38" or "hg38" or "v38" => "GRCh38",
         _ => null,
     };
 

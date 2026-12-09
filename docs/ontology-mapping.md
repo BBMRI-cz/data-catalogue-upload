@@ -96,7 +96,7 @@ A field is a catalogue table and column as EMX2 spells them in a GraphQL mutatio
 | `Sequencing.sequencingInstrumentModel` | the instrument serial (`NB552710`); its prefix tells the model | sequencing run's `instrument_id` | none |
 | `Sequencing.sequencingMethod` | `Illumina Sequencing`, a constant | computed (`SequencingMapping.SequencingMethod`) | none |
 | `Analysis.dataFormatsStored` | each file role (`vcf_filtered`, `bam_index`) | analysis `file_roles` | none |
-| `Analysis.referenceGenomeUsed` | the pipeline's alias (`hg19`, `GRCh37`) | analysis `reference_genome` | none |
+| `Analysis.referenceGenomeUsed` | the build (`v37`, `hg19`, `GRCh37`) | analysis `reference_genome` | none |
 
 **The material code's context** (`TermContext.Material`) is the biobank's sample type (`tissue`,
 `serum`, `genome`) and the biobank API's `material_type_label` (`Malignant tumour (RNAlater)`, or
@@ -171,7 +171,12 @@ The sequencing's rules (all case-insensitive and trimmed):
 | `Sequencing.sequencingInstrumentModel` | by serial prefix: `NB55` -> `Illumina NextSeq 550`, `NS500`/`NB501` -> `NextSeq 500`, `M0` -> `MiSeq` | - | any other serial (a NovaSeq's `A00…`) |
 | `Sequencing.sequencingMethod` | - (computed, never looked up) | - | - |
 | `Analysis.dataFormatsStored` | `fastq` -> `FASTQ`, `bam` -> `BAM`, `bam_index` -> `BAI`, `vcf`/`vcf_filtered` -> `VCF`, `variant_report`/`coverage_report`/`summary_report` -> `PDF` | `other` (the sequencing API's escape hatch for an artifact it does not recognise: it says nothing about the encoding) | any other role |
-| `Analysis.referenceGenomeUsed` | `hg19`/`GRCh37` -> `GRCh37`, `hg38`/`GRCh38` -> `GRCh38` | - | any other build |
+| `Analysis.referenceGenomeUsed` | `v37`/`hg19`/`GRCh37` -> `GRCh37`, `v38`/`hg38`/`GRCh38` -> `GRCh38` | - | any other build |
+
+The reference build has two spellings from one source. NextGENe writes it only inside its reference
+path (`Human_v37p10_dbsnp135`); today's MMCI reader translates that to `GRCh37`, while an extraction
+file picks out `v37` and leaves translating to the uploader. Both resolve to the same term, so the
+switch publishes the same rows.
 
 The kits are the one place today's values do not resolve: MMCI's libraries table writes
 `KAPA HyperPlus Kit` (2,075 preparations) and `TruSight Oncology 500 Assay` (2,038), and neither is a
