@@ -13,8 +13,15 @@ public class AnalysisEntity
     public string? ReferenceGenome { get; set; }
 
     /// <summary>
-    /// Each role once, in the wire vocabulary (<c>bam_index</c>, …), stored as a JSON column like
+    /// The names of the files the analysis folder holds, as read, relative to that folder
+    /// (<c>Reports/p0001_Coverage_Curve_Report1.txt</c>), stored as a JSON column like
     /// <c>library.Genes</c>: a scalar list.
+    /// </summary>
+    public List<string> FileNames { get; set; } = [];
+
+    /// <summary>
+    /// Each role once, in the wire vocabulary (<c>bam_index</c>, …), computed by the analysis from
+    /// <see cref="FileNames"/>; a JSON column like <c>library.Genes</c>.
     /// </summary>
     public List<string> FileRoles { get; set; } = [];
 

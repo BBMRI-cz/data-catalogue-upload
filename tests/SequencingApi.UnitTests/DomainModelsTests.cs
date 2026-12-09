@@ -115,18 +115,81 @@ public sealed class DomainModelsTests
     {
         var analysis = Analysis.Create("NextGENe").Value;
 
+        Assert.Empty(analysis.FileNames);
         Assert.Empty(analysis.FileRoles);
         Assert.Null(analysis.Quality);
     }
 
     [Fact]
-    public void AnalysisHoldsEachFileRoleOnceInTheOrderFirstGiven()
+    public void AnalysisKeepsItsFileNamesAsGiven()
+    {
+        string[] names = ["Reports/p0001_Mutation_Report1.vcf", "bamconversion.log", "p0001.bam"];
+
+        var analysis = Analysis.Create("NextGENe", fileNames: names).Value;
+
+        Assert.Equal(names, analysis.FileNames);
+    }
+
+    [Fact]
+    public void AnalysisComputesEachFileRoleOnceInTheOrderOfItsFileNames()
     {
         var analysis = Analysis.Create(
             "NextGENe",
-            fileRoles: [FileRole.Bam, FileRole.BamIndex, FileRole.Vcf, FileRole.Bam, FileRole.VcfFiltered, FileRole.Vcf]).Value;
+            fileNames:
+            [
+                "Reports/p0001_Coverage_Curve_Report1.txt",
+                "Reports/p0001_Mutation_Report1.vcf",
+                "Reports/p0001_Mutation_Report2.vcf",
+                "bamconversion.log",
+                "p0001.bam",
+                "p0001.bam.bai",
+                "p0001_realigned.bam",
+            ]).Value;
 
-        Assert.Equal([FileRole.Bam, FileRole.BamIndex, FileRole.Vcf, FileRole.VcfFiltered], analysis.FileRoles);
+        Assert.Equal([FileRole.CoverageReport, FileRole.Vcf, FileRole.Bam, FileRole.BamIndex], analysis.FileRoles);
+    }
+
+    [Theory]
+    [InlineData("p0001.bam", FileRole.Bam)]
+    [InlineData("p0001.BAM", FileRole.Bam)]
+    [InlineData("p0001.bam.bai", FileRole.BamIndex)]
+    [InlineData("p0001.bai", FileRole.BamIndex)]
+    [InlineData("Reports/p0001_Mutation_Report1.vcf", FileRole.Vcf)]
+    [InlineData("Reports/p0001_Mutation_Report1_Filtered.vcf", FileRole.VcfFiltered)]
+    [InlineData("Reports/p0001_SummaryReport.pdf", FileRole.SummaryReport)]
+    [InlineData("Reports/p0001_Coverage_Curve_Report1.txt", FileRole.CoverageReport)]
+    [InlineData("Reports/p0001_Mutation_Report1.txt", FileRole.VariantReport)]
+    public void AFileNameGivesTheRoleItsNameSays(string fileName, FileRole expected) =>
+        Assert.Equal([expected], Analysis.Create("NextGENe", fileNames: [fileName]).Value.FileRoles);
+
+    [Theory]
+    [InlineData("Reports/p0001_Mutation_Report1_settings.txt")]
+    [InlineData("Reports/p0001_Mutation_Report1_Filtered_settings.txt")]
+    [InlineData("Reports/p0001_Coverage_Curve_Report1_Settings.txt")]
+    [InlineData("Reports/p0001_Mutation_Report1_Statistics.txt")]
+    [InlineData("Reports/p0001_Coverage_Curve_Report1_Statistics.txt")]
+    [InlineData("p0001_StatInfo.txt")]
+    [InlineData("p0001_Parameters.txt")]
+    [InlineData("bamconversion.log")]
+    public void TheFilesBesideAReportGiveNoRole(string fileName)
+    {
+        // The pipeline writes a `_settings` dump naming its .ini template next to every report, and a
+        // `_Statistics` summary whose numbers are stored as quality metrics instead. Matching on the
+        // report's name alone swept both up: 9222 rows, a fifth of the file table.
+        var analysis = Analysis.Create("NextGENe", fileNames: [fileName]).Value;
+
+        Assert.Equal([fileName], analysis.FileNames);
+        Assert.Empty(analysis.FileRoles);
+    }
+
+    [Fact]
+    public void AFileRoleComesFromTheFilesOwnNameNotItsFolder()
+    {
+        var analysis = Analysis.Create(
+            "NextGENe",
+            fileNames: ["Filtered/p0001.vcf", "Mutation_Report/notes.txt"]).Value;
+
+        Assert.Equal([FileRole.Vcf], analysis.FileRoles);
     }
 
     // --- quality metrics -------------------------------------------------------------

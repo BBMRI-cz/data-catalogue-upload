@@ -60,6 +60,7 @@ internal static class SequencingRunMapper
         PseudonymizedPredictiveNumber = pseudonym,
         PipelineName = analysis.PipelineName,
         ReferenceGenome = analysis.ReferenceGenome,
+        FileNames = [.. analysis.FileNames],
         FileRoles = [.. analysis.FileRoles.Select(Wire)],
         Quality = analysis.Quality is { } quality
             ? new QualityMetricsEntity

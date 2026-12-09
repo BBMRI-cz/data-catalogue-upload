@@ -202,7 +202,7 @@ public sealed class MmciSequencingDataSourceTests
     }
 
     [Fact]
-    public void ReadsTheAnalysisWithItsFileRolesAndQualityMetrics()
+    public void ReadsTheAnalysisWithItsFileNamesRolesAndQualityMetrics()
     {
         var analysis = RunSample(Read(), MiSeqRunId, "p0001").Analysis;
 
@@ -212,6 +212,27 @@ public sealed class MmciSequencingDataSourceTests
         // taken from the line under the [Reference File(s)] marker rather than from a key match —
         // the path opens with a drive letter, and "Reference Length" is a measurement, not a build.
         Assert.Equal("GRCh37", analysis.ReferenceGenome);
+
+        // Every file the Analysis/ folder holds, at any depth, named relative to it, in path order.
+        Assert.Equal(
+            [
+                "Reports/p0001_Coverage_Curve_Report1.txt",
+                "Reports/p0001_Coverage_Curve_Report1_Settings.txt",
+                "Reports/p0001_Coverage_Curve_Report1_Statistics.txt",
+                "Reports/p0001_Mutation_Report1.txt",
+                "Reports/p0001_Mutation_Report1.vcf",
+                "Reports/p0001_Mutation_Report1_Filtered.vcf",
+                "Reports/p0001_Mutation_Report1_Filtered_settings.txt",
+                "Reports/p0001_Mutation_Report1_Statistics.txt",
+                "Reports/p0001_Mutation_Report1_settings.txt",
+                "Reports/p0001_SummaryReport.pdf",
+                "bamconversion.log",
+                "p0001.bam",
+                "p0001.bam.bai",
+                "p0001_Parameters.txt",
+                "p0001_StatInfo.txt",
+            ],
+            analysis.FileNames);
 
         // Each role once, in the order of the files' paths - Reports/ sorts before the BAM. The
         // conversion log gives no role, nor do the `_Statistics` summaries (their numbers are stored as
