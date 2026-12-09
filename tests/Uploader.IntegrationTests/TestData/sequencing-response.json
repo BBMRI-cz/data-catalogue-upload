@@ -67,7 +67,7 @@
           },
           "analysis": {
             "pipeline_name": "NextGENe",
-            "reference_genome": "GRCh37",
+            "reference_genome": "v37",
             "file_roles": [
               "coverage_report",
               "variant_report",
