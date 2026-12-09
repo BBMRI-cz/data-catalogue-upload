@@ -23,7 +23,7 @@ stay because the real tree has them, so the walk is shown to pass them by.
 | Path | The case it covers |
 |---|---|
 | `Runs/2024/MiSEQ/complete-runs/240104_M02340_0399_LCBRW` | The complete case: paired-end, one lane, full `Analysis/` with NextGENe reports. |
-| ” `Samples/p0001` | The full analysis: file roles, quality metrics with decimal commas, and a `_Parameters.txt` that is stored as the library clue and resolves the library. |
+| ” `Samples/p0001` | The full analysis: file names (and the roles computed from them), quality metrics with decimal commas, and a `_Parameters.txt` that is stored as the library clue and resolves the library. |
 | ” `Samples/p0002/FASTQ` (empty) | A sample folder with no reads at all — over a hundred real ones do. A run-sample like any other; the mapping does not name it, so it is never served. |
 | ” `Samples/p0003` (empty) | An orphan folder absent from the sample sheet: stored all the same, because the folders are the truth, and unmapped like `p0002`. |
 | ” `SampleSheet.csv` | Lists `p0001` **twice**: the first row wins and the repeat is reported. Indexing the rows with `ToDictionary` threw on this, which ended the entire ingest rather than that one run. |

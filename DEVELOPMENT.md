@@ -120,6 +120,7 @@ curl http://localhost:8001/admin/extraction/gaps   # {"source": ..., "file_hash"
 RUN_MIGRATIONS=true POSTGRES_PORT=5434 dotnet run --project src/SequencingApi/SequencingApi.Web
 curl -X POST http://localhost:8002/admin/ingest
 curl http://localhost:8002/admin/ingest            # {"running": false, "last_run": {"ingested_runs": ..., "ingested_run_samples": ..., "error_count": ...}}
+curl http://localhost:8002/admin/extraction/schema # {"name": "sequencing-api", "version": 1, "tables": {...}}
 
 # uploader sync service (http://localhost:8003; syncs Mon/Wed/Fri 02:00 UTC, and on demand)
 RUN_MIGRATIONS=true ASPNETCORE_URLS=http://localhost:8003 dotnet run --project src/Uploader/Uploader.Host
@@ -133,8 +134,9 @@ latest run - `finished_at` null with `running` false means it was cut short (a c
 and `failure` says why a run could not do anything at all. `GET /admin/ontology/unmapped` serves the
 values the runs could not fill an ontology field from, read from the uploader's `unmapped_value`
 table, so it answers without a run; [`docs/ontology-mapping.md`](docs/ontology-mapping.md) covers
-how a run writes it. `GET /admin/extraction/schema` serves the target schema biobank_api publishes
-for extraction files, the embedded file byte for byte, and `GET /admin/extraction/gaps` the gap list of
+how a run writes it. `GET /admin/extraction/schema` serves the target schema biobank_api or
+sequencing_api publishes for extraction files, the embedded file byte for byte, and biobank_api's
+`GET /admin/extraction/gaps` the gap list of
 the latest finished ingest that ran the extraction engine - see [`docs/extraction.md`](docs/extraction.md).
 
 ## Tests

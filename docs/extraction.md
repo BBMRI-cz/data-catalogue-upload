@@ -46,7 +46,8 @@ the services", and the exception is narrow:
 
 - **It has no domain.** It knows tables, columns, types and keys, never patients or samples. Each API
   turns the engine's records into its own aggregates through its own `Create(...)` factories.
-- **It is referenced only from an API's Infrastructure.** Today that is `BiobankApi.Infrastructure`.
+- **It is referenced only from an API's Infrastructure.** Today that is `BiobankApi.Infrastructure` and
+  `SequencingApi.Infrastructure`.
   No Domain, Application, Web or Host project references it, so the services' domains stay as
   decoupled as before.
 - **Its only dependencies are ErrorOr and JsonSchema.Net** (with JsonPointer.Net, the pointer type
@@ -91,6 +92,7 @@ load stops the host before it serves anything - and served unchanged:
 
 ```bash
 curl http://localhost:8001/admin/extraction/schema    # biobank_api's target schema, byte for byte
+curl http://localhost:8002/admin/extraction/schema    # sequencing_api's
 ```
 
 The endpoint describes columns, never patients, and is bound like the other admin endpoints.
@@ -160,6 +162,7 @@ added.
 |------|-------|
 | `string` | Text, kept as the source spells it. With `categories`, only one of the listed values. |
 | `integer` | A whole number, with an optional sign. |
+| `number` | A decimal number, with an optional sign. |
 | `boolean` | `true` or `false`. |
 | `date` | A calendar date. |
 | `datetime` | A date with a time of day. |
@@ -171,7 +174,7 @@ extraction file's selector matches - each `<Number>` under `<AccessionNumbers>` 
 any other column takes the first match. An empty list is a list with no values, so biobank-api marks
 no list column `required` (its pin test holds it to that; the engine does not forbid it).
 
-Every other type in the standard (`number`, `time`, `year`, `object`, `any`, ...) is a load error, as
+Every other type in the standard (`time`, `year`, `object`, `any`, ...) is a load error, as
 is a list of anything but strings. Each arrives with the first source that needs it.
 
 ### Load errors
@@ -219,6 +222,48 @@ It has five tables:
 column by name and type, the keys, `required` and the categories. A column added, renamed, retyped or
 made optional fails there until the target schema says so too - change the target schema in the same
 pull request, and bump its version.
+
+### sequencing_api's target schema: `sequencing-api`, version 1
+
+The file is
+[`SequencingApi.Infrastructure/Extraction/sequencing-api.schema.json`](../src/SequencingApi/SequencingApi.Infrastructure/Extraction/sequencing-api.schema.json).
+It mirrors the six tables sequencing_api stores (#152):
+
+| Table | Primary key | Foreign key |
+|-------|-------------|-------------|
+| `sequencing_run` | `run_id` | - |
+| `run_sample` | `run_id`, `pseudonymized_predictive_number` | `run_id` -> `sequencing_run.run_id` |
+| `analysis` | `run_id`, `pseudonymized_predictive_number` | both -> `run_sample` |
+| `quality_metrics` | `run_id`, `pseudonymized_predictive_number` | both -> `analysis` |
+| `library` | none | - |
+| `predictive_mapping` | `pseudonymized_predictive_number` | - |
+
+- **Every column is there as the database stores it**, in snake_case with its type and a one-sentence
+  description, **but the four the API computes**: `run_sample.library_id` (the library matcher's link),
+  `library.library_id` (the key a library makes from its name and start date - so `library` has no
+  primary key), `predictive_mapping.normalized_predictive_number` (a predictive number's lookup form)
+  and `analysis.file_roles`. `ingest_run` is left out, as in `biobank-api`.
+- **`analysis.file_names` lists the files an analysis left**, as read, relative to its folder
+  (`p0001.bam`, `Reports/p0001_Coverage_Curve_Report1.txt`). sequencing_api computes `file_roles` from
+  them with its own rules, so a source states what it holds and never what a file is for.
+- **`run_sample`, `analysis` and `quality_metrics` are children**, each of the table above it, so the
+  engine fills their parent keys (`run_id`, then `run_id` and `pseudonymized_predictive_number`) from the
+  record they were read under. `library` and `predictive_mapping` are top-level tables.
+- **It is the first target schema with `number` columns**: the run's `percentage_q30`,
+  `percentage_clusters_passing_filter`, `cluster_density` and `estimated_yield`, and `median_read_depth`.
+- **`cluster_count_passing_filter` is stored in 64 bits but published as `integer`**, which the engine
+  decodes into 32: an extraction file reading a count past 2,147,483,647 would fail that run's record.
+  MMCI's MiSeq and NextSeq counts fit; a higher-throughput source needs the engine's `integer` widened
+  first.
+- **No column carries `categories`**: no stored column is an enum. The one domain enum, `FileRole`,
+  reaches the database only through the computed `file_roles`.
+- **A column is `required` exactly when the database cannot leave it empty**: the keys, a run-sample's
+  pseudonym, an analysis's `pipeline_name`, a library's `name` and a mapping entry's `predictive_number`.
+
+sequencing_api publishes the schema ahead of reading through the engine: its MMCI reader still fills the
+tables, and the extraction file that will replace it is written against this schema.
+`ExtractionSchemaPinTests` pins it to the EF Core model and the domain's enums as biobank_api's pins
+`biobank-api`, with the four computed columns named in the test.
 
 ## The extraction file
 
@@ -465,6 +510,7 @@ The text a line selects becomes its column's value in four steps, in this order:
 | `string` | Anything, kept as spelled (inner whitespace too). | a `string` |
 | `string` with `categories` | A listed value in any case: `Male` and `MALE` are `male`. Anything else fails. | the value as the target schema lists it |
 | `integer` | A whole number in invariant culture, with an optional sign: `42`, `+42`, `-3`. Not `4.0`, `1,000` or one past 32 bits. | an `int` |
+| `number` | A decimal number in invariant culture, with an optional sign and, for a fraction, a decimal point: `3.5`, `-0.25`, `+42`, `.5`. Not `3,5`, `1,000.5`, `1e3`, `NaN` or `Infinity`. | a `double` |
 | `boolean` | `true` or `false`, in any case. | a `bool` |
 | `date` | A date, parsed as biobank_api's former XML reader parsed a date and time (.NET's lenient invariant-culture parse), then refused if it carries a time of day - a rule that reader never needed, having no date-only column. | a `DateOnly` |
 | `datetime` | A date with or without a time of day, parsed the same way; a date alone is midnight. An offset (`Z`, `+01:00`) is converted to the host's local time, as the XML reader did. | a `DateTime` |
@@ -488,7 +534,7 @@ failure names the data file, the column and why: `'M' is not one of male, female
   and its `Children` - the records of its child tables, table by table in the order the extraction file
   lists them, each table's in the order they were read. A column the file has no line for, or a
   `no_source` one, is null - or an empty list; a child's parent keys hold its parent's values. Typed
-  getters (`GetString`, `GetInteger`, `GetBoolean`, `GetDate`, `GetDateTime`, `GetList`) read a value
+  getters (`GetString`, `GetInteger`, `GetNumber`, `GetBoolean`, `GetDate`, `GetDateTime`, `GetList`) read a value
   back.
 - **`Errors`** - one `RecordError` per top-level record that failed, and one per key a `once` table read
   more than once ([Repeats](#repeats)): the `DataFile`, the `Column` whose value failed, and the `Reason`.

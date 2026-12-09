@@ -15,7 +15,8 @@ an ASP.NET Core Minimal API host. Ingestion runs in-process in the Web host (wee
 
 Kept **biobank-agnostic** — the first source's folder layout, vendor report formats and library-matching
 rules all stay in the ingestion adapter — and shaped the way the source is stored (#152), so that an
-extraction file could read it table by table.
+extraction file could read it table by table. The exception is what the API computes from what it reads:
+a library's id, and an analysis's file roles from its file names (#159), whose rules live in `Create`.
 
 Three aggregate roots, referencing each other by identity only:
 
@@ -25,8 +26,9 @@ SequencingRunAggregate (RunId)                  LibraryAggregate (LibraryId = na
         ├── LibraryClue?                                        │
         ├── LibraryId? ─────────────────────────────────────────┘
         └── Analysis?                           PredictiveMappingAggregate (PseudonymizedPredictiveNumber)
-              ├── FileRoles[]                     ├── PredictiveNumber
-              └── QualityMetrics?                 └── NormalizedPredictiveNumber (derived)
+              ├── FileNames[]                     ├── PredictiveNumber
+              ├── FileRoles[] (derived)           └── NormalizedPredictiveNumber (derived)
+              └── QualityMetrics?
 ```
 
 **The run is the root**, because MMCI's tree is organised by run: a run folder holds one folder per
@@ -45,9 +47,13 @@ them, and they would be by far the largest table in the service. An analysis ref
 calls as the roles of its outputs (`FileRole.Vcf`, `FileRole.VcfFiltered`, `FileRole.VariantReport`).
 Add a `Variant` entity the day something actually queries variants.
 
-**An analysis records the kinds of output it left, not the files.** `Analysis.FileRoles` holds each
-role once, in the order first seen. FAIR Genomes has no file inventory, so the catalogue takes only the
-formats, and a path or a size would be stored for nobody.
+**An analysis records the names of the files it left, and computes the kinds of output from them.**
+`Analysis.FileNames` holds each file its folder holds, as read, relative to that folder
+(`Reports/p0001_Mutation_Report1.vcf`); `Analysis.FileRoles` is computed from them in `Create`, each
+role once, in the order of the names - as a library computes its own id. The rules that tell a role
+from a name live in the domain, so a source (and an extraction file) states only what it holds. FAIR
+Genomes has no file inventory, so the catalogue takes only the roles, and `GET /sequencing` serves only
+them; sizes and checksums are stored for nobody.
 
 **`QualityMetrics` holds only what the catalogue consumes**, which is two numbers: `MedianReadDepth`
 and `ObservedReadLength`. FAIR Genomes' `Sequencing` sheet names six quality fields, and MMCI's
@@ -125,8 +131,8 @@ catalogue field. The full list is in the ingestion map.
 | Layer | Project | Notes |
 |-------|---------|-------|
 | Domain | `SequencingApi.Domain` | `Runs/`, `Libraries/`, `PredictiveMappings/` aggregates; `QualityMetrics` + `Enums.cs` at the root; `Common/` base types, typed ids and `Normalize`. |
-| Application | `SequencingApi.Application` | `IngestRecordsCommand`, `GetLatestIngestRunQuery`, `GetSequencingQuery` (+ its validator), `GetSummaryQuery`; the `ISequencingDataSource` port, one repository port per aggregate root, the `ISequencingReader` and `ISequencingStatsReader` read ports and `IIngestRunRepository`; Mediator/FluentValidation wiring. |
-| Infrastructure | `SequencingApi.Infrastructure` | `SequencingDbContext` (six tables plus `ingest_run`), the repositories and the two SQL readers, hand-written mappers, `SequencingOptions`, design-time factory, and the MMCI source adapter in `DataSource/Mmci/`. |
+| Application | `SequencingApi.Application` | `IngestRecordsCommand`, `GetLatestIngestRunQuery`, `GetSequencingQuery` (+ its validator), `GetSummaryQuery`, `GetExtractionSchemaQuery`; the `ISequencingDataSource` port, one repository port per aggregate root, the `ISequencingReader` and `ISequencingStatsReader` read ports, `IIngestRunRepository` and `IExtractionSchema`; Mediator/FluentValidation wiring. |
+| Infrastructure | `SequencingApi.Infrastructure` | `SequencingDbContext` (six tables plus `ingest_run`), the repositories and the two SQL readers, hand-written mappers, `SequencingOptions`, design-time factory, the MMCI source adapter in `DataSource/Mmci/`, and the target schema `sequencing-api` in `Extraction/`, loaded through the shared extraction engine at startup. |
 | Web | `SequencingApi.Web` | Minimal-API host (endpoints below), the Quartz `IngestionJob` and the `IngestionRunner` it shares with `POST /admin/ingest`. Each `Endpoints/*.cs` file holds its route **and** the response records it serves; the projection lives in `Mapping/`. |
 
 ## HTTP API
@@ -140,6 +146,7 @@ JSON is snake_case throughout, both property names and enum values (`FileRole.Ba
 | `GET /summary` | Corpus-wide totals (`GetSummaryQueryResult`). |
 | `POST /admin/ingest` | Starts the ingestion pipeline in the background - the same command the weekly job dispatches - and answers `202` at once, or `409` while an ingest is already running. |
 | `GET /admin/ingest` | `{running, last_run}`: whether an ingest is running, and the latest one's counts, errors and `failure` (`null` before the first; no `finished_at` while running or if it was cut short). |
+| `GET /admin/extraction/schema` | The target schema extraction files are written against, `sequencing-api` version 1, byte for byte as embedded: the six tables in Frictionless Table Schema v2, but the four columns the API computes ([`docs/extraction.md`](../../docs/extraction.md#sequencing_apis-target-schema-sequencing-api-version-1)). |
 
 ### `GET /sequencing`
 
@@ -201,4 +208,5 @@ RUN_MIGRATIONS=true POSTGRES_PORT=5434 \
 curl http://localhost:8002/health                 # {"status":"ok"}
 curl -X POST http://localhost:8002/admin/ingest    # 202: started in the background
 curl http://localhost:8002/admin/ingest            # {"running": ..., "last_run": {ingested_runs, ingested_run_samples, ingested_libraries, ingested_mapping_entries, error_count, ...}}
+curl http://localhost:8002/admin/extraction/schema # {"name": "sequencing-api", "version": 1, "tables": {...}}
 ```

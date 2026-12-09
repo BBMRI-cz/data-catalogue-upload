@@ -83,7 +83,7 @@ All in `src/SequencingApi/SequencingApi.Infrastructure/DataSource/Mmci/`, all pr
 | [`RunFolder`] | one discovered run folder: its id, how the source filed it, its sample-folder count |
 | [`RunMetadataReader`] | the whole `SequencingRunAggregate` from the run's XML files and `AnalysisLog.txt`, and the run date on its own for the matcher |
 | [`SampleSheetReader`], [`SampleSheet`], [`SampleSheetRow`] | `SampleSheet.csv` — the `[Header]` experiment name and the `[Data]` rows' sample ids |
-| [`SampleFolderReader`] | one sample folder's `Analysis/`: file roles, reference genome |
+| [`SampleFolderReader`] | one sample folder's `Analysis/`: file names, reference genome |
 | [`NextGeneStatsReader`] | the two NextGENe statistics reports → `QualityMetrics` |
 | [`LibrariesTableReader`], [`LibraryRow`] | the versioned libraries CSVs, their version ordering and back-fill |
 | [`PanelMatcher`] | run-sample → library row |
@@ -143,10 +143,11 @@ Keyed on the run's id and the pseudonym; `Create` on the run refuses a pseudonym
 |---|---|---|---|
 | `PipelineName` | **constant** | `"NextGENe"` | [`SampleFolderReader`] |
 | `ReferenceGenome` | `<id>_StatInfo.txt` | the line **after** the `[Reference File(s)]:` marker, then mapped to a catalogue accession: `v37`/`hg19`→`GRCh37`, `v38`/`hg38`→`GRCh38`, anything else null. Not a key/value read — the path starts with a Windows drive letter, and `Reference Length` is a different line | [`SampleFolderReader`] (`ReferenceGenome`, `GenomeAccession`) |
-| `FileRoles` | the **file names** under `Analysis/**` | in path order, each role once. `.bam`→`Bam`; `.bai`→`BamIndex`; `.vcf`→`VcfFiltered` if it contains "Filtered" else `Vcf`; `_SummaryReport.pdf`→`SummaryReport`; `.txt` containing `Coverage_Curve`→`CoverageReport` or `Mutation_Report`→`VariantReport`, but never a `_Statistics` or `_settings` file. Unrecognised files give no role, never `Other`. A JSON column of snake_case names | [`SampleFolderReader`] (`RoleOf`) |
+| `FileNames` | **every file** under `Analysis/**`, at any depth | each file's path relative to `Analysis/`, with `/` between folders (`p0001.bam`, `Reports/p0001_Coverage_Curve_Report1.txt`), in ordinal path order - `Reports/` sorts before the top-level files. Stored as read, a JSON column | [`SampleFolderReader`] |
+| `FileRoles` | **computed** from `FileNames` by the domain | each role once, in the order of the names, from each file's own name (never its folder's). `.bam`→`Bam`; `.bai`→`BamIndex`; `.vcf`→`VcfFiltered` if it contains "Filtered" else `Vcf`; `_SummaryReport.pdf`→`SummaryReport`; `.txt` containing `Coverage_Curve`→`CoverageReport` or `Mutation_Report`→`VariantReport`, but never a `_Statistics` or `_settings` file. Unrecognised files give no role, never `Other`. A JSON column of snake_case names | `Analysis.Create` (`RoleOf`), not a reader |
 | `Quality` | see below | | [`NextGeneStatsReader`] |
 
-An `Analysis/` folder with no recognised file and no metrics is not an analysis at all.
+An `Analysis/` folder with no file that gives a role and no metrics is not an analysis at all.
 
 ### `QualityMetrics` — table `quality_metrics`
 
@@ -236,7 +237,7 @@ The reverse lookup: what breaks if a file changes shape.
 | `GenerateFASTQRunStatistics.xml` | `ClusterCountPassingFilter` (MiSeq) | [`RunMetadataReader`] |
 | `AnalysisLog.txt` | `PercentageQ30` | [`RunMetadataReader`] |
 | `SampleSheet.csv` | `ExperimentName`, which also drives the fallback library match, and the folder/row reconciliation | [`SampleSheetReader`], [`SequencingDataSource`] |
-| `Analysis/**` | `Analysis.FileRoles` | [`SampleFolderReader`] |
+| `Analysis/**` | `Analysis.FileNames`, from which the analysis computes its `FileRoles` | [`SampleFolderReader`] |
 | `<id>_StatInfo.txt` | `ReferenceGenome`, `ObservedReadLength` | [`SampleFolderReader`], [`NextGeneStatsReader`] |
 | `Reports/<id>_Coverage_Curve_Report*_Statistics.txt` | `MedianReadDepth` | [`NextGeneStatsReader`] |
 | `<id>_Parameters.txt` | `RunSample.LibraryClue`, and the reliable half of the library match | [`SequencingDataSource`], [`PanelMatcher`] |
