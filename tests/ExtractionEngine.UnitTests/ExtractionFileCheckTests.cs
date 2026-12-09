@@ -55,6 +55,8 @@ public sealed class ExtractionFileCheckTests
 
     private const string PersonId = """ "person_id": { "decision": "mapped", "select": "@id" } """;
 
+    private const string VisitId = """ "visit_id": { "decision": "mapped", "select": "@id" } """;
+
     private const string DoesNotFit = "does not fit the extraction file's JSON Schema";
 
     [Fact]
@@ -119,7 +121,7 @@ public sealed class ExtractionFileCheckTests
     {
         var result = Extract(ExtractionFileText(Person(PersonId) + "," + $$"""
             "visit": {
-              "record": { "select": "p:visit" },
+              "record": { "join": "nested", "select": "p:visit" },
               "repeats": "{{repeats}}",
               "columns": { "visit_id": { "decision": "mapped", "select": "@id" } }
             }
@@ -373,6 +375,51 @@ public sealed class ExtractionFileCheckTests
         Assert.False(result.IsError, Describe(result));
     }
 
+    [Fact]
+    public void AChildTableWithoutAJoinStopsTheExtraction()
+    {
+        var result = Extract(ExtractionFileText($$"""
+            {{Person(PersonId)}},
+            {{Visit(VisitId, record: """{ "select": "p:visit" }""")}}
+            """));
+
+        AssertInvalid(result, "tables.visit.record needs a 'join': visit has a foreign key to person, so it says how it is tied to it, 'nested'");
+    }
+
+    [Fact]
+    public void AChildTableWithoutAJoinIsReportedWhenItsParentIsNotMappedToo()
+    {
+        var result = Extract(ExtractionFileText(Visit(VisitId, record: """{ "select": "p:visit" }""")));
+
+        AssertInvalid(
+            result,
+            "tables.visit.record needs a 'join': visit has a foreign key to person, so it says how it is tied to it, 'nested'",
+            "tables.visit is read under its parent table 'person', which the extraction file does not map");
+    }
+
+    [Theory]
+    [InlineData("nested")]
+    public void ATopLevelTableWithAJoinStopsTheExtraction(string join)
+    {
+        var result = Extract(ExtractionFileText(Replace(Person(PersonId), "\"file\": \"people\"", $"\"join\": \"{join}\", \"file\": \"people\"")));
+
+        AssertInvalid(result, $"tables.person.record.join is '{join}', but person has no foreign key to another table, so it has no parent to join");
+    }
+
+    [Theory]
+    [InlineData("Nested")]
+    [InlineData("by_key")]
+    [InlineData("inside")]
+    public void AJoinThatIsNotNestedStopsTheExtraction(string join)
+    {
+        var result = Extract(ExtractionFileText($$"""
+            {{Person(PersonId)}},
+            {{Visit(VisitId, record: $$"""{ "join": "{{join}}", "select": "p:visit" }""")}}
+            """));
+
+        AssertInvalid(result, $"tables.visit.record.join {DoesNotFit}: '{join}' is not one of 'nested'");
+    }
+
     [Theory]
     [InlineData("sex", "Male")]
     [InlineData("active", "false")]
@@ -464,10 +511,13 @@ public sealed class ExtractionFileCheckTests
         }
         """;
 
-    /// <summary>The <c>visit</c> table, read under each <c>person</c> record, with <paramref name="columns"/> as its lines.</summary>
-    private static string Visit(string columns) => $$"""
+    /// <summary>
+    /// The <c>visit</c> table, with <paramref name="columns"/> as its lines, read where <paramref name="record"/>
+    /// says - by default nested, under each <c>person</c> record.
+    /// </summary>
+    private static string Visit(string columns, string record = """{ "join": "nested", "select": "p:visit" }""") => $$"""
         "visit": {
-          "record": { "select": "p:visit" },
+          "record": {{record}},
           "columns": { {{columns}} }
         }
         """;

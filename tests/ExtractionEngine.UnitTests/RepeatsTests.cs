@@ -150,7 +150,7 @@ public sealed class RepeatsTests
         using var data = new DataDirectory().With("a.xml", People("""<person id="P1"><pet id="T1"/></person>"""));
 
         var result = Extract(data, Person(repeats), """
-            "pet": { "record": { "select": "p:pet" }, "columns": { "pet_id": { "decision": "mapped", "select": "@id" } } }
+            "pet": { "record": { "join": "nested", "select": "p:pet" }, "columns": { "pet_id": { "decision": "mapped", "select": "@id" } } }
             """);
 
         Assert.Equal(new Dictionary<string, RepeatStrategy> { ["person"] = expected }, result.Repeats);

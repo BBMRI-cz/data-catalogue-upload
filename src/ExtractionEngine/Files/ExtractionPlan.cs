@@ -34,8 +34,9 @@ internal sealed record FileKindPlan(
 /// child table, which is read from its parent's file kind.
 /// </summary>
 /// <param name="Columns">The <c>mapped</c> lines; every other column of the table is left empty.</param>
-/// <param name="ParentKeys">A child table's foreign keys to its parent table, whose columns the engine
-/// fills from the parent record; empty for a top-level table.</param>
+/// <param name="Join">How a child table is tied to its parent; null for a top-level table.</param>
+/// <param name="ParentKeys">A child table's foreign keys to its parent table - whose columns the engine
+/// fills from the parent record of a <see cref="JoinKind.Nested"/> child - empty for a top-level table.</param>
 /// <param name="Children">The tables read under each of this table's records.</param>
 /// <param name="Repeats">How a top-level table's records recur across data files; null for a child table,
 /// which is read under its parent's records.</param>
@@ -44,9 +45,17 @@ internal sealed record TablePlan(
     FileKindPlan FileKind,
     string Select,
     IReadOnlyList<ColumnPlan> Columns,
+    JoinKind? Join,
     IReadOnlyList<SchemaForeignKey> ParentKeys,
     IReadOnlyList<TablePlan> Children,
     RepeatStrategy? Repeats);
+
+/// <summary>How a child table is tied to its parent: its <c>record.join</c>.</summary>
+internal enum JoinKind
+{
+    /// <summary><c>nested</c>: read inside each parent record, with its parent keys filled from it.</summary>
+    Nested,
+}
 
 /// <summary>A <c>mapped</c> line: where its column's value comes from and how the source spells it.</summary>
 /// <param name="Select">An XPath relative to the record.</param>

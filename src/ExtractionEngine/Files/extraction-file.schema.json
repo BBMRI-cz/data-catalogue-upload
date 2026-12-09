@@ -69,18 +69,22 @@
       "additionalProperties": false,
       "properties": {
         "record": {
-          "description": "Where the table's records are: a top-level table names its file kind and selects its records in those data files; a child table selects them relative to its parent record.",
+          "description": "Where the table's records are: a top-level table names its file kind and selects its records in those data files; a child table says how it joins its parent.",
           "type": "object",
           "required": ["select"],
           "additionalProperties": false,
           "properties": {
+            "join": {
+              "description": "How a child table - one with a foreign key to another table - is tied to its parent: nested, read inside each parent record. Every child table says so; a top-level table does not.",
+              "enum": ["nested"]
+            },
             "file": {
-              "description": "The file kind a top-level table's records are read from. A child table is read from its parent's records, so it names none.",
+              "description": "The file kind a top-level table's records are read from. A nested child is read from its parent's records, so it names none.",
               "type": "string",
               "minLength": 1
             },
             "select": {
-              "description": "Where the records are, in the file kind's reader language: in each data file, or, for a child table, relative to each parent record.",
+              "description": "Where the records are, in the file kind's reader language: in each data file, or, for a nested child, relative to each parent record.",
               "type": "string",
               "minLength": 1
             }

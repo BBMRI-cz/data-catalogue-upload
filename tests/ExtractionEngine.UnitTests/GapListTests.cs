@@ -238,7 +238,7 @@ public sealed class GapListTests
 
     /// <summary>A child table: its records are read relative to each record of its parent.</summary>
     private static string Child(string table, string path, params (string Column, string Line)[] lines) =>
-        Lines(table, $$"""{ "select": "{{path}}" }""", lines);
+        Lines(table, $$"""{ "join": "nested", "select": "{{path}}" }""", lines);
 
     private static string Lines(string table, string record, (string Column, string Line)[] lines) => $$"""
         "{{table}}": {

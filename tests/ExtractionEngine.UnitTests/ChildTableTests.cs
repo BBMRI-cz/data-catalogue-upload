@@ -237,19 +237,19 @@ public sealed class ChildTableTests
     }
 
     [Fact]
-    public void AChildTablesRecordThatNamesAFileStopsTheExtraction()
+    public void ANestedChildsRecordThatNamesAFileStopsTheExtraction()
     {
         using var data = new DataDirectory().With("a.xml", People("""<person id="P1"><pets><pet id="D1"/></pets></person>"""));
 
         var result = TryExtract(
             data,
             TopLevel("person", "/p:people/p:person", ("person_id", Mapped("@id"))),
-            Table("pet", """{ "file": "people", "select": "p:pets/p:pet" }""", [("pet_id", Mapped("@id"))]));
+            Table("pet", """{ "join": "nested", "file": "people", "select": "p:pets/p:pet" }""", [("pet_id", Mapped("@id"))]));
 
         Assert.True(result.IsError);
         Assert.Equal("ExtractionFile.Invalid", result.FirstError.Code);
         Assert.Equal(
-            "tables.pet.record names file 'people'; a child table is read from its parent's records, so its record names none",
+            "tables.pet.record names file 'people'; a nested child is read from its parent's records, so its record names none",
             result.FirstError.Description);
     }
 
@@ -324,7 +324,7 @@ public sealed class ChildTableTests
 
     /// <summary>A child table: its records are read relative to each record of its parent.</summary>
     private static string Child(string table, string path, params (string Column, string Line)[] lines) =>
-        Table(table, $$"""{ "select": "{{path}}" }""", lines);
+        Table(table, $$"""{ "join": "nested", "select": "{{path}}" }""", lines);
 
     private static string Table(string table, string record, (string Column, string Line)[] lines) =>
         $$"""

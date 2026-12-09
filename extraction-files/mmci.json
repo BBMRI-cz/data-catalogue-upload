@@ -54,7 +54,7 @@
       }
     },
     "tissue_sample": {
-      "record": { "select": "bbm:LTS/bbm:tissue" },
+      "record": { "join": "nested", "select": "bbm:LTS/bbm:tissue" },
       "columns": {
         "sample_id": {
           "decision": "mapped",
@@ -136,7 +136,7 @@
       }
     },
     "serum_sample": {
-      "record": { "select": "bbm:LTS/bbm:serum" },
+      "record": { "join": "nested", "select": "bbm:LTS/bbm:serum" },
       "columns": {
         "sample_id": {
           "decision": "mapped",
@@ -203,7 +203,7 @@
       }
     },
     "genome_sample": {
-      "record": { "select": "bbm:LTS/bbm:genome" },
+      "record": { "join": "nested", "select": "bbm:LTS/bbm:genome" },
       "columns": {
         "sample_id": {
           "decision": "mapped",
@@ -265,7 +265,7 @@
       }
     },
     "diagnostic_specimen": {
-      "record": { "select": ".//bbm:diagnosisMaterial" },
+      "record": { "join": "nested", "select": ".//bbm:diagnosisMaterial" },
       "columns": {
         "sample_id": {
           "decision": "mapped",
