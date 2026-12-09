@@ -1,6 +1,7 @@
 using ErrorOr;
 using ExtractionEngine.Decoding;
 using ExtractionEngine.Files;
+using ExtractionEngine.Keys;
 using ExtractionEngine.Reading;
 using ExtractionEngine.Repeats;
 using ExtractionEngine.Schema;
@@ -120,35 +121,27 @@ public static class Extractor
     /// </summary>
     private static TopLevelRead Assemble(DataFile dataFile, RawRecord raw, Dictionary<string, ColumnCoverage> coverage)
     {
-        var failures = new List<(string Column, string Reason)>();
+        var failures = new List<Failure>();
         var record = Decode(dataFile, raw, null, failures, coverage);
         var key = Key(raw.Table.Table, record.Values, failures);
 
-        return failures switch
-        {
-            [] => new TopLevelRead(dataFile.Name, key, record, null),
-            [var (column, reason)] => new TopLevelRead(dataFile.Name, key, null, new RecordError(dataFile.Name, column, reason)),
-            _ => new TopLevelRead(
-                dataFile.Name,
-                key,
-                null,
-                new RecordError(dataFile.Name, null, string.Join("; ", failures.Select(failure => $"{failure.Column}: {failure.Reason}")))),
-        };
+        return failures.Count == 0
+            ? new TopLevelRead(dataFile.Name, key, record, null)
+            : new TopLevelRead(dataFile.Name, key, null, Failure.ToError(dataFile.Name, failures));
     }
 
     /// <summary>
     /// A top-level record's primary key values; null when the table has none, or a column of it is empty or
     /// failed to decode (a top-level record's failures name its columns bare).
     /// </summary>
-    private static List<object>? Key(SchemaTable table, IReadOnlyDictionary<string, object?> values, List<(string Column, string Reason)> failures)
+    private static IReadOnlyList<object>? Key(SchemaTable table, IReadOnlyDictionary<string, object?> values, List<Failure> failures)
     {
         if (table.PrimaryKey.Count == 0 || table.PrimaryKey.Any(column => failures.Any(failure => failure.Column == column)))
         {
             return null;
         }
 
-        var key = table.PrimaryKey.Select(column => values[column]).ToList();
-        return key.Any(IsEmpty) ? null : [.. key.OfType<object>()];
+        return RecordKey.Of(table.PrimaryKey.Select(column => values[column]));
     }
 
     /// <summary>
@@ -162,7 +155,7 @@ public static class Extractor
         DataFile dataFile,
         RawRecord raw,
         IReadOnlyDictionary<string, object?>? parentValues,
-        List<(string Column, string Reason)> failures,
+        List<Failure> failures,
         Dictionary<string, ColumnCoverage> coverage)
     {
         var table = raw.Table;
@@ -186,7 +179,7 @@ public static class Extractor
             {
                 // A child record's column is named with its table, so it is never taken for the top-level record's.
                 var name = parentValues is null ? column.Field.Name : $"{table.Table.Name}.{column.Field.Name}";
-                failures.Add((name, decoded.FirstError.Description));
+                failures.Add(new Failure(name, decoded.FirstError.Description));
                 tableCoverage.Found.Add(column.Field.Name);
             }
             else
