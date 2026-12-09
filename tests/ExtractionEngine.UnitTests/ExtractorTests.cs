@@ -438,18 +438,18 @@ public sealed class ExtractorTests
     }
 
     [Fact]
-    public void AMissingInputDirectoryStopsTheExtraction()
+    public void AMissingDirectoryStopsTheExtraction()
     {
         using var data = new DataDirectory().With("a.xml", People("""<person id="P1"/>"""));
 
         var result = TryExtract(data, Lines(("person_id", """{ "decision": "mapped", "select": "@id" }""")), files: "exports/*.xml");
 
         Assert.True(result.IsError);
-        Assert.Equal("Extraction.InputDirectoryMissing", result.FirstError.Code);
+        Assert.Equal("Extraction.DirectoryMissing", result.FirstError.Code);
     }
 
     [Fact]
-    public void AnInputNoDataFileMatchesStopsTheExtraction()
+    public void AFileKindNoDataFileMatchesStopsTheExtraction()
     {
         using var data = new DataDirectory().With("a.txt", "not an export");
 
@@ -513,19 +513,20 @@ public sealed class ExtractorTests
     /// <summary>An extraction file reading <c>person</c> records from every file <paramref name="files"/> matches.</summary>
     private static string ExtractionFileText(string columns, string files = "*.xml") => $$"""
         {
+          "format_version": 1,
           "source": "test-source",
           "schema": "test-api@1",
-          "inputs": {
+          "files": {
             "people": {
               "reader": "xml",
-              "files": "{{files}}",
+              "name": "{{files}}",
               "order": "file-name",
               "namespaces": { "p": "{{Namespace}}" }
             }
           },
           "tables": {
             "person": {
-              "record": { "input": "people", "path": "/p:people/p:person" },
+              "record": { "file": "people", "select": "/p:people/p:person" },
               "columns": { {{columns}} }
             }
           }

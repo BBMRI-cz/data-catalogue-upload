@@ -12,7 +12,7 @@ namespace ExtractionEngine.Reading;
 /// The <c>xml</c> reader. A record is each element the table's record XPath matches in a data file; a
 /// column's value is what its line's XPath, relative to that element, selects - every matching node,
 /// as text, for the decoder to take the first of or, for a list, all of. Prefixes resolve against the
-/// namespaces the input declares.
+/// namespaces the file kind declares.
 /// </summary>
 internal static class XmlRecordReader
 {
@@ -41,9 +41,9 @@ internal static class XmlRecordReader
     /// </summary>
     private static List<RawRecord> Records(XNode context, TablePlan table)
     {
-        var namespaces = table.Input.Namespaces;
+        var namespaces = table.FileKind.Namespaces;
         var records = new List<RawRecord>();
-        foreach (var element in Nodes(context.XPathEvaluate(table.RecordPath, namespaces)).OfType<XElement>())
+        foreach (var element in Nodes(context.XPathEvaluate(table.Select, namespaces)).OfType<XElement>())
         {
             var values = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
             foreach (var column in table.Columns)

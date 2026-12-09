@@ -11,15 +11,19 @@ namespace ExtractionEngine.Files;
 
 /// <summary>
 /// Loads an extraction file into the <see cref="ExtractionPlan"/> the engine runs, checking it in two
-/// stages. First its shape, against the extraction file's own JSON Schema (<see cref="ExtractionFileSchema"/>);
-/// a file of the wrong shape stops there. Then what it says, against the API's target schema - its
-/// version, tables and columns that exist, required columns mapped, parent keys left to the engine,
-/// null values that fit their column - and against what the engine can run: a reader and an order it
-/// has, a usable glob, XPaths and patterns that compile. Each stage reports every problem at once, each
-/// with the path to where it sits. Nothing here touches the disk.
+/// stages once its <c>format_version</c> is the one this engine reads. First its shape, against the
+/// extraction file's own JSON Schema (<see cref="ExtractionFileSchema"/>); a file of the wrong shape stops
+/// there. Then what it says, against the API's target schema - its version, tables and columns that exist,
+/// required columns mapped, parent keys left to the engine, null values that fit their column - and
+/// against what the engine can run: a reader and an order it has, a usable name glob, XPaths and patterns
+/// that compile. Each stage reports every problem at once, each with the path to where it sits. Nothing
+/// here touches the disk.
 /// </summary>
 internal sealed class ExtractionFileParser
 {
+    /// <summary>The one version of the extraction file format this engine reads.</summary>
+    public const int FormatVersion = 1;
+
     /// <summary>The only reader built so far.</summary>
     private const string XmlReader = "xml";
 
@@ -62,6 +66,12 @@ internal sealed class ExtractionFileParser
 
         using (document)
         {
+            var otherVersion = OtherFormatVersion(document.RootElement);
+            if (otherVersion is not null)
+            {
+                return otherVersion.Value;
+            }
+
             var jsonSchemaErrors = ExtractionFileSchema.Check(document.RootElement);
             if (jsonSchemaErrors.Count > 0)
             {
@@ -76,6 +86,18 @@ internal sealed class ExtractionFileParser
         }
     }
 
+    // A file written in another version of the format may have another shape, so its version is checked
+    // before its shape: which version this engine reads is what its writer needs to hear. A file without one
+    // is left to the JSON Schema, which requires it.
+    private static Error? OtherFormatVersion(JsonElement file) =>
+        file.ValueKind == JsonValueKind.Object
+        && file.TryGetProperty("format_version", out var version)
+        && !(version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var number) && number == FormatVersion)
+            ? Error.Validation(
+                ExtractionErrorCodes.FormatVersion,
+                $"format_version is {(version.ValueKind == JsonValueKind.String ? $"'{version.GetString()}'" : version.GetRawText())}, but this engine reads format version {FormatVersion}")
+            : null;
+
     private ExtractionPlan ReadFile(FileDocument file)
     {
         // A target schema change can invalidate an approved file, so a file written for another version is refused.
@@ -85,18 +107,18 @@ internal sealed class ExtractionFileParser
             _errors.Add(Error.Validation(ExtractionErrorCodes.SchemaVersion, $"schema names '{file.Schema}', but this API reads {expected}"));
         }
 
-        var inputs = new Dictionary<string, InputPlan>(StringComparer.Ordinal);
-        foreach (var (name, input) in file.Inputs)
+        var fileKinds = new Dictionary<string, FileKindPlan>(StringComparer.Ordinal);
+        foreach (var (name, fileKind) in file.Files)
         {
-            var plan = ReadInput(name, input, $"inputs.{name}");
+            var plan = ReadFileKind(name, fileKind, $"files.{name}");
             if (plan is not null)
             {
-                inputs.Add(name, plan);
+                fileKinds.Add(name, plan);
             }
         }
 
-        var tables = ReadTables(file.Tables, inputs);
-        return new ExtractionPlan(file.Source, [.. inputs.Values], tables, Undecided());
+        var tables = ReadTables(file.Tables, fileKinds);
+        return new ExtractionPlan(file.Source, [.. fileKinds.Values], tables, Undecided());
     }
 
     // The target schema's columns with no line, in its order - minus a child table's key to its parent,
@@ -116,20 +138,20 @@ internal sealed class ExtractionFileParser
     private static bool IsParentKey(SchemaTable table, string column) =>
         ParentKeys(table).Any(key => key.Fields.Contains(column));
 
-    private InputPlan? ReadInput(string name, InputDocument input, string path)
+    private FileKindPlan? ReadFileKind(string name, FileKindDocument fileKind, string path)
     {
-        if (input.Reader != XmlReader)
+        if (fileKind.Reader != XmlReader)
         {
-            Fail(ExtractionErrorCodes.Unsupported, path, $"names reader '{input.Reader}'; the only reader is '{XmlReader}'");
+            Fail(ExtractionErrorCodes.Unsupported, path, $"names reader '{fileKind.Reader}'; the only reader is '{XmlReader}'");
         }
 
-        if (input.Order is not null && input.Order != FileNameOrder)
+        if (fileKind.Order is not null && fileKind.Order != FileNameOrder)
         {
-            Fail(ExtractionErrorCodes.Unsupported, path, $"names order '{input.Order}'; the only order is '{FileNameOrder}'");
+            Fail(ExtractionErrorCodes.Unsupported, path, $"names order '{fileKind.Order}'; the only order is '{FileNameOrder}'");
         }
 
         var namespaces = new XmlNamespaceManager(new NameTable());
-        foreach (var (prefix, uri) in input.Namespaces ?? [])
+        foreach (var (prefix, uri) in fileKind.Namespaces ?? [])
         {
             try
             {
@@ -142,12 +164,12 @@ internal sealed class ExtractionFileParser
             }
         }
 
-        if (input.Reader != XmlReader)
+        if (fileKind.Reader != XmlReader)
         {
             return null;
         }
 
-        var glob = input.Files;
+        var glob = fileKind.Name;
         var segments = glob.Split('/');
         var directory = segments[..^1];
         var problem =
@@ -157,14 +179,14 @@ internal sealed class ExtractionFileParser
             : null;
         if (problem is not null)
         {
-            Invalid(path, $"has files '{glob}', which {problem}");
+            Invalid(path, $"has name '{glob}', which {problem}");
             return null;
         }
 
-        return new InputPlan(name, glob, string.Join('/', directory), segments[^1], namespaces);
+        return new FileKindPlan(name, glob, string.Join('/', directory), segments[^1], namespaces);
     }
 
-    private List<TablePlan> ReadTables(Dictionary<string, TableDocument> tables, IReadOnlyDictionary<string, InputPlan> inputs)
+    private List<TablePlan> ReadTables(Dictionary<string, TableDocument> tables, IReadOnlyDictionary<string, FileKindPlan> fileKinds)
     {
         // Every table the file maps that the target schema has, with the table it is read under.
         var mapped = new List<MappedTable>();
@@ -196,7 +218,7 @@ internal sealed class ExtractionFileParser
         var reached = new HashSet<string>(StringComparer.Ordinal);
         foreach (var table in mapped.Where(table => table.Parent is null))
         {
-            var plan = ReadTable(table, inputs, null, mapped, reached);
+            var plan = ReadTable(table, fileKinds, null, mapped, reached);
             if (plan is not null)
             {
                 plans.Add(plan);
@@ -209,7 +231,7 @@ internal sealed class ExtractionFileParser
             Invalid(
                 table.Path,
                 tables.ContainsKey(table.Parent!)
-                    ? $"is read under its parent table '{table.Parent}', which is not read from any input"
+                    ? $"is read under its parent table '{table.Parent}', which is not read itself"
                     : $"is read under its parent table '{table.Parent}', which the extraction file does not map");
         }
 
@@ -218,24 +240,24 @@ internal sealed class ExtractionFileParser
 
     /// <summary>
     /// Reads one table and, under it, every table the file maps as its child. A top-level table names
-    /// its input; a child table is read from <paramref name="parentInput"/>, its parent's.
+    /// its file kind; a child table is read from <paramref name="parentFileKind"/>, its parent's.
     /// </summary>
     private TablePlan? ReadTable(
         MappedTable table,
-        IReadOnlyDictionary<string, InputPlan> inputs,
-        InputPlan? parentInput,
+        IReadOnlyDictionary<string, FileKindPlan> fileKinds,
+        FileKindPlan? parentFileKind,
         IReadOnlyList<MappedTable> mapped,
         HashSet<string> reached)
     {
         reached.Add(table.Table.Name);
         var path = table.Path;
-        var input = parentInput;
+        var fileKind = parentFileKind;
         var record = table.Document.Record;
         if (table.Parent is not null)
         {
-            if (record.Input is not null)
+            if (record.File is not null)
             {
-                Invalid($"{path}.record", $"names input '{record.Input}'; a child table is read from its parent's records, so its record names only a path");
+                Invalid($"{path}.record", $"names file '{record.File}'; a child table is read from its parent's records, so its record names none");
             }
 
             // A child record recurs with its parent: the parent's repeats says how.
@@ -244,18 +266,18 @@ internal sealed class ExtractionFileParser
                 Invalid($"{path}.repeats", "is declared on a child table; only a top-level table repeats, as a child table is read under its parent's records");
             }
         }
-        else if (record.Input is null)
+        else if (record.File is null)
         {
-            Invalid($"{path}.record", "needs an 'input': a top-level table is read from one of the file's inputs");
+            Invalid($"{path}.record", "needs a 'file': a top-level table is read from one of the extraction file's file kinds");
         }
-        else if (!inputs.TryGetValue(record.Input, out input))
+        else if (!fileKinds.TryGetValue(record.File, out fileKind))
         {
-            Invalid($"{path}.record", $"names input '{record.Input}', which the extraction file does not declare (or declares wrongly)");
+            Invalid($"{path}.record", $"names file '{record.File}', which the extraction file's files do not declare (or declare wrongly)");
         }
 
-        if (input is not null)
+        if (fileKind is not null)
         {
-            CheckSelector(record.Path, input, $"{path}.record.path");
+            CheckSelector(record.Select, fileKind, $"{path}.record.select");
         }
 
         // A child table's parent keys - the columns of its foreign keys to its parent - are the engine's to
@@ -265,7 +287,7 @@ internal sealed class ExtractionFileParser
         foreach (var (column, line) in table.Document.Columns)
         {
             _lines.Add((table.Table.Name, column));
-            var plan = ReadLine(table, parentKeys, column, line, input, $"{path}.columns.{column}");
+            var plan = ReadLine(table, parentKeys, column, line, fileKind, $"{path}.columns.{column}");
             if (plan is not null)
             {
                 columns.Add(plan);
@@ -277,7 +299,7 @@ internal sealed class ExtractionFileParser
         var children = new List<TablePlan>();
         foreach (var child in mapped.Where(child => child.Parent == table.Table.Name))
         {
-            var plan = ReadTable(child, inputs, input, mapped, reached);
+            var plan = ReadTable(child, fileKinds, fileKind, mapped, reached);
             if (plan is not null)
             {
                 children.Add(plan);
@@ -288,9 +310,9 @@ internal sealed class ExtractionFileParser
         RepeatStrategy? repeats = table.Parent is not null ? null
             : table.Document.Repeats == Accumulate ? RepeatStrategy.Accumulate
             : RepeatStrategy.Once;
-        return input is null
+        return fileKind is null
             ? null
-            : new TablePlan(table.Table, input, record.Path, columns, table.ParentKeys, children, repeats);
+            : new TablePlan(table.Table, fileKind, record.Select, columns, table.ParentKeys, children, repeats);
     }
 
     // A column the target schema requires cannot be left empty, so the file must say where its value is:
@@ -321,7 +343,7 @@ internal sealed class ExtractionFileParser
         IReadOnlySet<string> parentKeys,
         string column,
         LineDocument line,
-        InputPlan? input,
+        FileKindPlan? fileKind,
         string path)
     {
         var field = table.Table.Fields.FirstOrDefault(candidate => candidate.Name == column);
@@ -345,9 +367,9 @@ internal sealed class ExtractionFileParser
 
         // The JSON Schema holds a mapped line to a select.
         var select = line.Select ?? throw new InvalidOperationException("The JSON Schema let through a mapped line without a select.");
-        if (input is not null)
+        if (fileKind is not null)
         {
-            CheckSelector(select, input, $"{path}.select");
+            CheckSelector(select, fileKind, $"{path}.select");
         }
 
         Regex? match = null;
@@ -395,12 +417,12 @@ internal sealed class ExtractionFileParser
     }
 
     // An XPath is checked by evaluating it against an empty element: that compiles it and resolves its
-    // prefixes against the input's namespaces, without reading any data.
-    private void CheckSelector(string xpath, InputPlan input, string path)
+    // prefixes against the file kind's namespaces, without reading any data.
+    private void CheckSelector(string xpath, FileKindPlan fileKind, string path)
     {
         try
         {
-            new XElement("probe").XPathEvaluate(xpath, input.Namespaces);
+            new XElement("probe").XPathEvaluate(xpath, fileKind.Namespaces);
         }
         catch (XPathException exception)
         {
@@ -414,18 +436,18 @@ internal sealed class ExtractionFileParser
         _errors.Add(Error.Validation(code, $"{path} {reason}"));
 
     // The file as JSON, once its JSON Schema has held it to its shape: what the schema requires is never
-    // null. `about` is not read: it is for reviewers.
+    // null. `format_version` has been read already, and `about` is not read: it is for reviewers.
     private sealed record FileDocument(
         string Source,
         string Schema,
-        Dictionary<string, InputDocument> Inputs,
+        Dictionary<string, FileKindDocument> Files,
         Dictionary<string, TableDocument> Tables);
 
-    private sealed record InputDocument(string Reader, string Files, string? Order, Dictionary<string, string>? Namespaces);
+    private sealed record FileKindDocument(string Reader, string Name, string? Order, Dictionary<string, string>? Namespaces);
 
     private sealed record TableDocument(RecordDocument Record, string? Repeats, Dictionary<string, LineDocument> Columns);
 
-    private sealed record RecordDocument(string? Input, string Path);
+    private sealed record RecordDocument(string? File, string Select);
 
     private sealed record LineDocument(string Decision, string? Select, List<string>? NullValues, string? Match);
 

@@ -219,10 +219,11 @@ public sealed class GapListTests
     /// <summary>An extraction file reading the tables <paramref name="tables"/> maps from every <c>*.xml</c> file.</summary>
     private static string ExtractionFileText(string tables) => $$"""
         {
+          "format_version": 1,
           "source": "test-source",
           "schema": "test-api@1",
-          "inputs": {
-            "people": { "reader": "xml", "files": "*.xml", "namespaces": { "p": "{{Namespace}}" } }
+          "files": {
+            "people": { "reader": "xml", "name": "*.xml", "namespaces": { "p": "{{Namespace}}" } }
           },
           "tables": { {{tables}} }
         }
@@ -233,11 +234,11 @@ public sealed class GapListTests
         Table("person", "/p:people/p:person", lines);
 
     private static string Table(string table, string path, params (string Column, string Line)[] lines) =>
-        Lines(table, $$"""{ "input": "people", "path": "{{path}}" }""", lines);
+        Lines(table, $$"""{ "file": "people", "select": "{{path}}" }""", lines);
 
     /// <summary>A child table: its records are read relative to each record of its parent.</summary>
     private static string Child(string table, string path, params (string Column, string Line)[] lines) =>
-        Lines(table, $$"""{ "path": "{{path}}" }""", lines);
+        Lines(table, $$"""{ "select": "{{path}}" }""", lines);
 
     private static string Lines(string table, string record, (string Column, string Line)[] lines) => $$"""
         "{{table}}": {

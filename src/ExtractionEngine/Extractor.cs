@@ -20,8 +20,8 @@ public static class Extractor
     /// </summary>
     /// <returns>
     /// The records and the per-record errors; or an error when the extraction cannot run at all - the
-    /// extraction file cannot be used, an input's directory is missing, or no data file matches an input.
-    /// Every input is found before any data file is read, so such an error means nothing was read.
+    /// extraction file cannot be used, a file kind's directory is missing, or no data file matches a file
+    /// kind. Every file kind is found before any data file is read, so such an error means nothing was read.
     /// </returns>
     public static ErrorOr<ExtractionResult> Extract(
         ExtractionFile file,
@@ -39,16 +39,16 @@ public static class Extractor
             return plan.Errors;
         }
 
-        var dataFiles = new Dictionary<InputPlan, IReadOnlyList<DataFile>>();
-        foreach (var input in plan.Value.Inputs)
+        var dataFiles = new Dictionary<FileKindPlan, IReadOnlyList<DataFile>>();
+        foreach (var fileKind in plan.Value.FileKinds)
         {
-            var found = DataFiles.Find(dataDirectory, input);
+            var found = DataFiles.Find(dataDirectory, fileKind);
             if (found.IsError)
             {
                 return found.Errors;
             }
 
-            dataFiles[input] = found.Value;
+            dataFiles[fileKind] = found.Value;
         }
 
         var records = new List<ExtractedRecord>();
@@ -57,7 +57,7 @@ public static class Extractor
         foreach (var table in plan.Value.Tables)
         {
             var reads = new List<TopLevelRead>();
-            foreach (var dataFile in dataFiles[table.Input])
+            foreach (var dataFile in dataFiles[table.FileKind])
             {
                 cancellationToken.ThrowIfCancellationRequested();
 

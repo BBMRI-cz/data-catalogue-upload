@@ -120,7 +120,7 @@ public sealed class RepeatsTests
             """).Value;
         var file = ExtractionFileText([$$"""
             "visit": {
-              "record": { "input": "people", "path": "/p:people/p:visit" },
+              "record": { "file": "people", "select": "/p:people/p:visit" },
               "columns": {
                 "ward": { "decision": "mapped", "select": "@ward" },
                 "day": { "decision": "mapped", "select": "@day" },
@@ -150,7 +150,7 @@ public sealed class RepeatsTests
         using var data = new DataDirectory().With("a.xml", People("""<person id="P1"><pet id="T1"/></person>"""));
 
         var result = Extract(data, Person(repeats), """
-            "pet": { "record": { "path": "p:pet" }, "columns": { "pet_id": { "decision": "mapped", "select": "@id" } } }
+            "pet": { "record": { "select": "p:pet" }, "columns": { "pet_id": { "decision": "mapped", "select": "@id" } } }
             """);
 
         Assert.Equal(new Dictionary<string, RepeatStrategy> { ["person"] = expected }, result.Repeats);
@@ -184,10 +184,11 @@ public sealed class RepeatsTests
     /// <summary>An extraction file reading every <c>.xml</c> file of the data directory, mapping <paramref name="tables"/>.</summary>
     private static string ExtractionFileText(string[] tables) => $$"""
         {
+          "format_version": 1,
           "source": "test-source",
           "schema": "test-api@1",
-          "inputs": {
-            "people": { "reader": "xml", "files": "*.xml", "order": "file-name", "namespaces": { "p": "{{Namespace}}" } }
+          "files": {
+            "people": { "reader": "xml", "name": "*.xml", "order": "file-name", "namespaces": { "p": "{{Namespace}}" } }
           },
           "tables": { {{string.Join(", ", tables)}} }
         }
@@ -199,7 +200,7 @@ public sealed class RepeatsTests
     /// </summary>
     private static string Person(string? repeats = null) => $$"""
         "person": {
-          "record": { "input": "people", "path": "/p:people/p:person" },
+          "record": { "file": "people", "select": "/p:people/p:person" },
           {{(repeats is null ? "" : $"\"repeats\": \"{repeats}\",")}}
           "columns": {
             "person_id": { "decision": "mapped", "select": "@id" },

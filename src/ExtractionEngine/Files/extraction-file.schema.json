@@ -3,9 +3,13 @@
   "title": "Extraction file",
   "description": "How one source is read into an API's target schema: the data files to read, and for each column of each table it fills, where the value comes from and how the source spells it. It never holds data. docs/extraction.md describes every property; the engine checks the file against this schema before anything else.",
   "type": "object",
-  "required": ["source", "schema", "inputs", "tables"],
+  "required": ["format_version", "source", "schema", "files", "tables"],
   "additionalProperties": false,
   "properties": {
+    "format_version": {
+      "description": "The version of this format the file is written in. The engine reads 1, and refuses any other.",
+      "const": 1
+    },
     "source": {
       "description": "The source the file reads, named in the run log: lowercase letters and digits, in words joined by single hyphens, such as mmci.",
       "type": "string",
@@ -16,12 +20,12 @@
       "type": "string",
       "pattern": "^[^@\\s]+@[1-9][0-9]*$"
     },
-    "inputs": {
-      "description": "Each input by name: a set of data files one reader reads.",
+    "files": {
+      "description": "Each file kind by name: the data files one name glob finds, and the reader that reads them.",
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "minLength": 1 },
-      "additionalProperties": { "$ref": "#/$defs/input" }
+      "additionalProperties": { "$ref": "#/$defs/file" }
     },
     "tables": {
       "description": "Each target schema table the file fills, by table name.",
@@ -31,17 +35,17 @@
     }
   },
   "$defs": {
-    "input": {
+    "file": {
       "type": "object",
-      "required": ["reader", "files"],
+      "required": ["reader", "name"],
       "additionalProperties": false,
       "properties": {
         "reader": {
-          "description": "The reader that reads the input's data files, such as xml.",
+          "description": "The reader that reads the file kind's data files, such as xml.",
           "type": "string",
           "minLength": 1
         },
-        "files": {
+        "name": {
           "description": "A glob relative to the API's data directory, such as exports/*.xml.",
           "type": "string",
           "minLength": 1
@@ -52,7 +56,7 @@
           "minLength": 1
         },
         "namespaces": {
-          "description": "The prefixes the input's selectors use, each mapped to its namespace URI.",
+          "description": "The prefixes the file kind's selectors use, each mapped to its namespace URI.",
           "type": "object",
           "propertyNames": { "minLength": 1 },
           "additionalProperties": { "type": "string", "minLength": 1 }
@@ -65,13 +69,21 @@
       "additionalProperties": false,
       "properties": {
         "record": {
-          "description": "Where the table's records are: a top-level table names its input and a path in its data files; a child table, a path relative to its parent record.",
+          "description": "Where the table's records are: a top-level table names its file kind and selects its records in those data files; a child table selects them relative to its parent record.",
           "type": "object",
-          "required": ["path"],
+          "required": ["select"],
           "additionalProperties": false,
           "properties": {
-            "input": { "type": "string", "minLength": 1 },
-            "path": { "type": "string", "minLength": 1 }
+            "file": {
+              "description": "The file kind a top-level table's records are read from. A child table is read from its parent's records, so it names none.",
+              "type": "string",
+              "minLength": 1
+            },
+            "select": {
+              "description": "Where the records are, in the file kind's reader language: in each data file, or, for a child table, relative to each parent record.",
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
         "repeats": {
@@ -93,7 +105,7 @@
       "properties": {
         "decision": { "enum": ["mapped", "no_source"] },
         "select": {
-          "description": "Where the value is, in the input's reader language, relative to the record.",
+          "description": "Where the value is, in the file kind's reader language, relative to the record.",
           "type": "string",
           "minLength": 1
         },
