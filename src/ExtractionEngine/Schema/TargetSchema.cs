@@ -60,6 +60,10 @@ public enum FieldType
 {
     String,
     Integer,
+
+    /// <summary>A decimal number, whose fraction (if any) follows a decimal point, never a comma.</summary>
+    Number,
+
     Boolean,
     Date,
     DateTime,
