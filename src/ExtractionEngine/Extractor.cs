@@ -1,6 +1,7 @@
 using ErrorOr;
 using ExtractionEngine.Decoding;
 using ExtractionEngine.Files;
+using ExtractionEngine.Joins;
 using ExtractionEngine.Keys;
 using ExtractionEngine.Reading;
 using ExtractionEngine.Repeats;
@@ -56,6 +57,7 @@ public static class Extractor
         var coverage = new Dictionary<string, ColumnCoverage>(StringComparer.Ordinal);
         foreach (var table in plan.Value.Tables)
         {
+            var byKey = ReadByKeyChildren(table, dataFiles, coverage, cancellationToken);
             var reads = new List<TopLevelRead>();
             foreach (var dataFile in dataFiles[table.FileKind])
             {
@@ -68,7 +70,7 @@ public static class Extractor
                     continue;
                 }
 
-                reads.AddRange(read.Value.Select(raw => Assemble(dataFile, raw, coverage)));
+                reads.AddRange(read.Value.Select(raw => Assemble(dataFile, raw, coverage, byKey)));
             }
 
             foreach (var read in table.Repeats is RepeatStrategy.Accumulate ? reads : OnceCheck.Apply(table.Table, reads))
@@ -82,6 +84,8 @@ public static class Extractor
                     errors.Add(read.Error!);
                 }
             }
+
+            errors.AddRange(byKey.Errors());
         }
 
         // Every table read, top-level or child, in the target schema's order.
@@ -96,6 +100,42 @@ public static class Extractor
             errors,
             new GapList(plan.Value.Undecided, [.. foundNothing]),
             plan.Value.Tables.ToDictionary(table => table.Table.Name, table => table.Repeats ?? RepeatStrategy.Once, StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// Reads and decodes every by-key child of a top-level table - each on its own, from its own data
+    /// files, with what is nested under it - before the table's own records, which they are attached under.
+    /// </summary>
+    private static ByKeyChildren ReadByKeyChildren(
+        TablePlan table,
+        Dictionary<FileKindPlan, IReadOnlyList<DataFile>> dataFiles,
+        Dictionary<string, ColumnCoverage> coverage,
+        CancellationToken cancellationToken)
+    {
+        var children = new ByKeyChildren(table);
+        foreach (var child in table.Children.Where(child => child.Join is JoinKind.ByKey))
+        {
+            foreach (var dataFile in dataFiles[child.FileKind])
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var read = XmlRecordReader.Read(dataFile.Path, child);
+                if (read.IsError)
+                {
+                    children.AddUnreadable(new RecordError(dataFile.Name, null, read.FirstError.Description));
+                    continue;
+                }
+
+                foreach (var raw in read.Value)
+                {
+                    var failures = new List<Failure>();
+                    var record = Decode(dataFile, raw, parentValues: null, failures, coverage, byKey: null);
+                    children.Add(child, dataFile, record, failures);
+                }
+            }
+        }
+
+        return children;
     }
 
     private static IEnumerable<TablePlan> WithChildren(IEnumerable<TablePlan> tables) =>
@@ -114,15 +154,15 @@ public static class Extractor
                 .Select(field => new EmptyColumn(GapList.Column(table.Table.Name, field.Name), tableCoverage.Records, Empty: tableCoverage.Records));
 
     /// <summary>
-    /// Decodes a top-level record and every record read under it. A value that does not decode fails the
-    /// whole top-level record: it is reported once, naming every column that failed, and none of its
-    /// values - nor any of the records under it - is returned. Its key is kept either way, so a copy that
-    /// failed still counts as a copy (<see cref="OnceCheck"/>).
+    /// Decodes a top-level record and every record under it - read under it, or attached by key. A value
+    /// that does not decode fails the whole top-level record: it is reported once, naming every column
+    /// that failed, and none of its values - nor any of the records under it - is returned. Its key is kept
+    /// either way, so a copy that failed still counts as a copy (<see cref="OnceCheck"/>).
     /// </summary>
-    private static TopLevelRead Assemble(DataFile dataFile, RawRecord raw, Dictionary<string, ColumnCoverage> coverage)
+    private static TopLevelRead Assemble(DataFile dataFile, RawRecord raw, Dictionary<string, ColumnCoverage> coverage, ByKeyChildren byKey)
     {
         var failures = new List<Failure>();
-        var record = Decode(dataFile, raw, null, failures, coverage);
+        var record = Decode(dataFile, raw, parentValues: null, failures, coverage, byKey);
         var key = Key(raw.Table.Table, record.Values, failures);
 
         return failures.Count == 0
@@ -145,18 +185,21 @@ public static class Extractor
     }
 
     /// <summary>
-    /// Decodes every mapped column of one record, fills its parent keys from
-    /// <paramref name="parentValues"/> - the values of the record it was read under, null for a top-level
-    /// record - then decodes the records read under it; each value that fails is added to
+    /// Decodes every mapped column of one record, fills a nested record's parent keys from
+    /// <paramref name="parentValues"/> - the values of the record it was read under - then decodes the
+    /// records read under it, and attaches its by-key children from <paramref name="byKey"/>, table by
+    /// table in the order the extraction file lists them. Each value that fails is added to
     /// <paramref name="failures"/>. Each record counts in its table's coverage, with every column it found a
     /// value for - a value that does not decode too, since the source had something there.
     /// </summary>
+    /// <param name="byKey">A top-level record's by-key children; null for any other record, which has none.</param>
     private static ExtractedRecord Decode(
         DataFile dataFile,
         RawRecord raw,
         IReadOnlyDictionary<string, object?>? parentValues,
         List<Failure> failures,
-        Dictionary<string, ColumnCoverage> coverage)
+        Dictionary<string, ColumnCoverage> coverage,
+        ByKeyChildren? byKey)
     {
         var table = raw.Table;
         if (!coverage.TryGetValue(table.Table.Name, out var tableCoverage))
@@ -178,7 +221,7 @@ public static class Extractor
             if (decoded.IsError)
             {
                 // A child record's column is named with its table, so it is never taken for the top-level record's.
-                var name = parentValues is null ? column.Field.Name : $"{table.Table.Name}.{column.Field.Name}";
+                var name = table.Join is null ? column.Field.Name : $"{table.Table.Name}.{column.Field.Name}";
                 failures.Add(new Failure(name, decoded.FirstError.Description));
                 tableCoverage.Found.Add(column.Field.Name);
             }
@@ -192,12 +235,20 @@ public static class Extractor
             }
         }
 
-        if (parentValues is not null)
+        if (table.Join is JoinKind.Nested)
         {
-            FillParentKeys(values, table.ParentKeys, parentValues);
+            FillParentKeys(values, table.ParentKeys, parentValues!);
         }
 
-        var children = raw.Children.Select(child => Decode(dataFile, child, values, failures, coverage)).ToList();
+        var children = new List<ExtractedRecord>();
+        foreach (var child in table.Children)
+        {
+            children.AddRange(child.Join is JoinKind.ByKey
+                ? (byKey ?? throw new InvalidOperationException("The load checks let through a by-key child of a table that is not top-level."))
+                    .Attach(child, values, failures)
+                : raw.Children.Where(read => ReferenceEquals(read.Table, child)).Select(read => Decode(dataFile, read, values, failures, coverage, byKey: null)));
+        }
+
         return new ExtractedRecord(table.Table.Name, dataFile.Name, values, children);
     }
 

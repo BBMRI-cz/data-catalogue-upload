@@ -4,7 +4,7 @@ namespace ExtractionEngine.Keys;
 
 /// <summary>
 /// A record's key - the decoded values of some of its columns, in order - as the engine compares and
-/// quotes one: <c>repeats: once</c> groups records on it.
+/// quotes one: <c>repeats: once</c> groups records on it, and <c>join: by_key</c> attaches a child on it.
 /// </summary>
 internal static class RecordKey
 {

@@ -127,7 +127,7 @@ public sealed class ExtractionFileCheckTests
             }
             """));
 
-        AssertInvalid(result, "tables.visit.repeats is declared on a child table; only a top-level table repeats, as a child table is read under its parent's records");
+        AssertInvalid(result, "tables.visit.repeats is declared on a child table; only a top-level table repeats, as a child table's records belong to its parent's");
     }
 
     [Theory]
@@ -383,7 +383,7 @@ public sealed class ExtractionFileCheckTests
             {{Visit(VisitId, record: """{ "select": "p:visit" }""")}}
             """));
 
-        AssertInvalid(result, "tables.visit.record needs a 'join': visit has a foreign key to person, so it says how it is tied to it, 'nested'");
+        AssertInvalid(result, "tables.visit.record needs a 'join': visit has a foreign key to person, so it says how it is tied to it, 'nested' or 'by_key'");
     }
 
     [Fact]
@@ -393,12 +393,13 @@ public sealed class ExtractionFileCheckTests
 
         AssertInvalid(
             result,
-            "tables.visit.record needs a 'join': visit has a foreign key to person, so it says how it is tied to it, 'nested'",
+            "tables.visit.record needs a 'join': visit has a foreign key to person, so it says how it is tied to it, 'nested' or 'by_key'",
             "tables.visit is read under its parent table 'person', which the extraction file does not map");
     }
 
     [Theory]
     [InlineData("nested")]
+    [InlineData("by_key")]
     public void ATopLevelTableWithAJoinStopsTheExtraction(string join)
     {
         var result = Extract(ExtractionFileText(Replace(Person(PersonId), "\"file\": \"people\"", $"\"join\": \"{join}\", \"file\": \"people\"")));
@@ -408,16 +409,16 @@ public sealed class ExtractionFileCheckTests
 
     [Theory]
     [InlineData("Nested")]
-    [InlineData("by_key")]
+    [InlineData("by-key")]
     [InlineData("inside")]
-    public void AJoinThatIsNotNestedStopsTheExtraction(string join)
+    public void AJoinThatIsNeitherNestedNorByKeyStopsTheExtraction(string join)
     {
         var result = Extract(ExtractionFileText($$"""
             {{Person(PersonId)}},
             {{Visit(VisitId, record: $$"""{ "join": "{{join}}", "select": "p:visit" }""")}}
             """));
 
-        AssertInvalid(result, $"tables.visit.record.join {DoesNotFit}: '{join}' is not one of 'nested'");
+        AssertInvalid(result, $"tables.visit.record.join {DoesNotFit}: '{join}' is not one of 'nested', 'by_key'");
     }
 
     [Theory]

@@ -37,7 +37,8 @@ internal sealed record FileKindPlan(
 /// <param name="Join">How a child table is tied to its parent; null for a top-level table.</param>
 /// <param name="ParentKeys">A child table's foreign keys to its parent table - whose columns the engine
 /// fills from the parent record of a <see cref="JoinKind.Nested"/> child - empty for a top-level table.</param>
-/// <param name="Children">The tables read under each of this table's records.</param>
+/// <param name="Children">The child tables under each of this table's records, nested or by key, in the order
+/// the extraction file lists them.</param>
 /// <param name="Repeats">How a top-level table's records recur across data files; null for a child table,
 /// which is read under its parent's records.</param>
 internal sealed record TablePlan(
@@ -55,6 +56,9 @@ internal enum JoinKind
 {
     /// <summary><c>nested</c>: read inside each parent record, with its parent keys filled from it.</summary>
     Nested,
+
+    /// <summary><c>by_key</c>: read on its own, and attached to the parent record its foreign key names.</summary>
+    ByKey,
 }
 
 /// <summary>A <c>mapped</c> line: where its column's value comes from and how the source spells it.</summary>

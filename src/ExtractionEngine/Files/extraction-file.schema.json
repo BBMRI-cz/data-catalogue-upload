@@ -75,11 +75,11 @@
           "additionalProperties": false,
           "properties": {
             "join": {
-              "description": "How a child table - one with a foreign key to another table - is tied to its parent: nested, read inside each parent record. Every child table says so; a top-level table does not.",
-              "enum": ["nested"]
+              "description": "How a child table - one with a foreign key to another table - is tied to its parent: nested, read inside each parent record, or by_key, read on its own and attached to its parent through the target schema's foreign key. Every child table says which; a top-level table says neither.",
+              "enum": ["nested", "by_key"]
             },
             "file": {
-              "description": "The file kind a top-level table's records are read from. A nested child is read from its parent's records, so it names none.",
+              "description": "The file kind the records are read from: a top-level table's, or a by_key child's. A nested child is read from its parent's records, so it names none.",
               "type": "string",
               "minLength": 1
             },

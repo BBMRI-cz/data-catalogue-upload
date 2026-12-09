@@ -37,7 +37,8 @@ internal static class XmlRecordReader
 
     /// <summary>
     /// Each element <paramref name="table"/>'s record XPath matches with <paramref name="context"/> as
-    /// its context node, with the records of its child tables read relative to it.
+    /// its context node, with the records of its nested child tables read relative to it. A by-key child
+    /// is read on its own, from its own data files.
     /// </summary>
     private static List<RawRecord> Records(XNode context, TablePlan table)
     {
@@ -51,7 +52,8 @@ internal static class XmlRecordReader
                 values[column.Field.Name] = Text(element.XPathEvaluate(column.Select, namespaces));
             }
 
-            records.Add(new RawRecord(table, values, [.. table.Children.SelectMany(child => Records(element, child))]));
+            var nested = table.Children.Where(child => child.Join is JoinKind.Nested);
+            records.Add(new RawRecord(table, values, [.. nested.SelectMany(child => Records(element, child))]));
         }
 
         return records;
@@ -83,7 +85,7 @@ internal static class XmlRecordReader
 
 /// <summary>
 /// A record as a reader read it: every node each mapped column selected, as text, by column name, and
-/// the records of its child tables, table by table.
+/// the records of its nested child tables, table by table.
 /// </summary>
 internal sealed record RawRecord(
     TablePlan Table,
