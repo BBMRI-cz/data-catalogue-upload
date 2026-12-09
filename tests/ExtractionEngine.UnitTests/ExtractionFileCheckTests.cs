@@ -55,6 +55,8 @@ public sealed class ExtractionFileCheckTests
 
     private const string PersonId = """ "person_id": { "decision": "mapped", "select": "@id" } """;
 
+    private const string VisitId = """ "visit_id": { "decision": "mapped", "select": "@id" } """;
+
     private const string DoesNotFit = "does not fit the extraction file's JSON Schema";
 
     [Fact]
@@ -119,13 +121,13 @@ public sealed class ExtractionFileCheckTests
     {
         var result = Extract(ExtractionFileText(Person(PersonId) + "," + $$"""
             "visit": {
-              "record": { "path": "p:visit" },
+              "record": { "join": "nested", "select": "p:visit" },
               "repeats": "{{repeats}}",
               "columns": { "visit_id": { "decision": "mapped", "select": "@id" } }
             }
             """));
 
-        AssertInvalid(result, "tables.visit.repeats is declared on a child table; only a top-level table repeats, as a child table is read under its parent's records");
+        AssertInvalid(result, "tables.visit.repeats is declared on a child table; only a top-level table repeats, as a child table's records belong to its parent's");
     }
 
     [Theory]
@@ -187,7 +189,7 @@ public sealed class ExtractionFileCheckTests
             StringComparison.Ordinal));
 
         var error = AssertStopped(result, "ExtractionFile.Invalid");
-        Assert.StartsWith($"inputs.people.namespaces.{prefix} cannot be declared: ", error.Description, StringComparison.Ordinal);
+        Assert.StartsWith($"files.people.namespaces.{prefix} cannot be declared: ", error.Description, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -195,6 +197,7 @@ public sealed class ExtractionFileCheckTests
     {
         var result = Extract($$"""
             {
+              "format_version": 1,
               "source": "test-source",
               "schema": "test-api@2",
               "comment": "not a property an extraction file has",
@@ -204,8 +207,71 @@ public sealed class ExtractionFileCheckTests
 
         AssertInvalid(
             result,
-            "the extraction file does not fit its JSON Schema: it needs 'inputs'",
+            "the extraction file does not fit its JSON Schema: it needs 'files'",
             $"comment {DoesNotFit}: the format has no such property here");
+    }
+
+    [Fact]
+    public void AFileWithoutAFormatVersionStopsTheExtraction()
+    {
+        var result = Extract(Replace(ExtractionFileText(Person(PersonId)), "\"format_version\": 1,", ""));
+
+        AssertInvalid(result, "the extraction file does not fit its JSON Schema: it needs 'format_version'");
+    }
+
+    [Theory]
+    [InlineData("2", "2")]
+    [InlineData("0", "0")]
+    [InlineData("1.5", "1.5")]
+    [InlineData("\"1\"", "'1'")]
+    [InlineData("null", "null")]
+    public void AFileOfAnotherFormatVersionStopsTheExtraction(string version, string shown)
+    {
+        var result = Extract(Replace(ExtractionFileText(Person(PersonId)), "\"format_version\": 1,", $"\"format_version\": {version},"));
+
+        var error = AssertStopped(result, "ExtractionFile.FormatVersion");
+        Assert.Equal($"format_version is {shown}, but this engine reads format version 1", error.Description);
+    }
+
+    [Fact]
+    public void AFileOfAnotherFormatVersionIsNotCheckedAgainstThisOnesShape()
+    {
+        // Another version may have another shape: which version the engine reads is what its writer needs to hear.
+        var result = Extract($$"""
+            {
+              "format_version": 2,
+              "source": "test-source",
+              "schema": "test-api@2",
+              "sources": { "people": { "reader": "xml", "glob": "*.xml" } },
+              "tables": { {{Person(PersonId)}} }
+            }
+            """);
+
+        AssertStopped(result, "ExtractionFile.FormatVersion");
+    }
+
+    [Theory]
+    [InlineData(
+        "\"files\": {",
+        "\"inputs\": {",
+        new[] { "the extraction file does not fit its JSON Schema: it needs 'files'", $"inputs {DoesNotFit}: the format has no such property here" })]
+    [InlineData(
+        "\"name\": \"*.xml\"",
+        "\"files\": \"*.xml\"",
+        new[] { $"files.people {DoesNotFit}: it needs 'name'", $"files.people.files {DoesNotFit}: the format has no such property here" })]
+    [InlineData(
+        "\"file\": \"people\"",
+        "\"input\": \"people\"",
+        new[] { $"tables.person.record.input {DoesNotFit}: the format has no such property here" })]
+    [InlineData(
+        "\"select\": \"/p:people/p:person\"",
+        "\"path\": \"/p:people/p:person\"",
+        new[] { $"tables.person.record {DoesNotFit}: it needs 'select'", $"tables.person.record.path {DoesNotFit}: the format has no such property here" })]
+    public void ANameTheFormatRenamedStopsTheExtraction(string name, string oldName, string[] reasons)
+    {
+        var result = Extract(Replace(ExtractionFileText(Person(PersonId)), name, oldName));
+
+        AssertInvalid(result, reasons);
     }
 
     [Fact]
@@ -236,7 +302,7 @@ public sealed class ExtractionFileCheckTests
     {
         var result = Extract(ExtractionFileText($$"""
             {{Person(PersonId)}},
-            "pet": { "record": { "input": "people", "path": "/p:people/p:pet" }, "columns": {} }
+            "pet": { "record": { "file": "people", "select": "/p:people/p:pet" }, "columns": {} }
             """));
 
         var error = AssertStopped(result, "ExtractionFile.UnknownTable");
@@ -307,6 +373,52 @@ public sealed class ExtractionFileCheckTests
             """));
 
         Assert.False(result.IsError, Describe(result));
+    }
+
+    [Fact]
+    public void AChildTableWithoutAJoinStopsTheExtraction()
+    {
+        var result = Extract(ExtractionFileText($$"""
+            {{Person(PersonId)}},
+            {{Visit(VisitId, record: """{ "select": "p:visit" }""")}}
+            """));
+
+        AssertInvalid(result, "tables.visit.record needs a 'join': visit has a foreign key to person, so it says how it is tied to it, 'nested' or 'by_key'");
+    }
+
+    [Fact]
+    public void AChildTableWithoutAJoinIsReportedWhenItsParentIsNotMappedToo()
+    {
+        var result = Extract(ExtractionFileText(Visit(VisitId, record: """{ "select": "p:visit" }""")));
+
+        AssertInvalid(
+            result,
+            "tables.visit.record needs a 'join': visit has a foreign key to person, so it says how it is tied to it, 'nested' or 'by_key'",
+            "tables.visit is read under its parent table 'person', which the extraction file does not map");
+    }
+
+    [Theory]
+    [InlineData("nested")]
+    [InlineData("by_key")]
+    public void ATopLevelTableWithAJoinStopsTheExtraction(string join)
+    {
+        var result = Extract(ExtractionFileText(Replace(Person(PersonId), "\"file\": \"people\"", $"\"join\": \"{join}\", \"file\": \"people\"")));
+
+        AssertInvalid(result, $"tables.person.record.join is '{join}', but person has no foreign key to another table, so it has no parent to join");
+    }
+
+    [Theory]
+    [InlineData("Nested")]
+    [InlineData("by-key")]
+    [InlineData("inside")]
+    public void AJoinThatIsNeitherNestedNorByKeyStopsTheExtraction(string join)
+    {
+        var result = Extract(ExtractionFileText($$"""
+            {{Person(PersonId)}},
+            {{Visit(VisitId, record: $$"""{ "join": "{{join}}", "select": "p:visit" }""")}}
+            """));
+
+        AssertInvalid(result, $"tables.visit.record.join {DoesNotFit}: '{join}' is not one of 'nested', 'by_key'");
     }
 
     [Theory]
@@ -389,34 +501,38 @@ public sealed class ExtractionFileCheckTests
     }
 
     /// <summary>
-    /// The <c>person</c> table, read from the <c>people</c> input, with <paramref name="columns"/> as its
+    /// The <c>person</c> table, read from the <c>people</c> files, with <paramref name="columns"/> as its
     /// lines, and <paramref name="repeats"/> when given.
     /// </summary>
     private static string Person(string columns, string? repeats = null) => $$"""
         "person": {
-          "record": { "input": "people", "path": "/p:people/p:person" },
+          "record": { "file": "people", "select": "/p:people/p:person" },
           {{(repeats is null ? "" : $"\"repeats\": \"{repeats}\",")}}
           "columns": { {{columns}} }
         }
         """;
 
-    /// <summary>The <c>visit</c> table, read under each <c>person</c> record, with <paramref name="columns"/> as its lines.</summary>
-    private static string Visit(string columns) => $$"""
+    /// <summary>
+    /// The <c>visit</c> table, with <paramref name="columns"/> as its lines, read where <paramref name="record"/>
+    /// says - by default nested, under each <c>person</c> record.
+    /// </summary>
+    private static string Visit(string columns, string record = """{ "join": "nested", "select": "p:visit" }""") => $$"""
         "visit": {
-          "record": { "path": "p:visit" },
+          "record": {{record}},
           "columns": { {{columns}} }
         }
         """;
 
-    /// <summary>An extraction file whose one input reads every <c>*.xml</c> file, mapping <paramref name="tables"/>.</summary>
+    /// <summary>An extraction file whose one file kind is every <c>*.xml</c> file, mapping <paramref name="tables"/>.</summary>
     private static string ExtractionFileText(string tables, string schema = "test-api@2", string source = "test-source") => $$"""
         {
+          "format_version": 1,
           "source": "{{source}}",
           "schema": "{{schema}}",
-          "inputs": {
+          "files": {
             "people": {
               "reader": "xml",
-              "files": "*.xml",
+              "name": "*.xml",
               "order": "file-name",
               "namespaces": { "p": "{{Namespace}}" }
             }
@@ -424,6 +540,13 @@ public sealed class ExtractionFileCheckTests
           "tables": { {{tables}} }
         }
         """;
+
+    /// <summary><paramref name="text"/> with its one <paramref name="from"/> replaced, failing the test when it has none.</summary>
+    private static string Replace(string text, string from, string to)
+    {
+        Assert.Contains(from, text, StringComparison.Ordinal);
+        return text.Replace(from, to, StringComparison.Ordinal);
+    }
 
     private static string People(string people) =>
         $"""<?xml version="1.0" encoding="utf-8"?><people xmlns="{Namespace}">{people}</people>""";

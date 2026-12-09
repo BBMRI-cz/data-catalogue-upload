@@ -11,15 +11,20 @@ namespace ExtractionEngine.Files;
 
 /// <summary>
 /// Loads an extraction file into the <see cref="ExtractionPlan"/> the engine runs, checking it in two
-/// stages. First its shape, against the extraction file's own JSON Schema (<see cref="ExtractionFileSchema"/>);
-/// a file of the wrong shape stops there. Then what it says, against the API's target schema - its
-/// version, tables and columns that exist, required columns mapped, parent keys left to the engine,
-/// null values that fit their column - and against what the engine can run: a reader and an order it
-/// has, a usable glob, XPaths and patterns that compile. Each stage reports every problem at once, each
-/// with the path to where it sits. Nothing here touches the disk.
+/// stages once its <c>format_version</c> is the one this engine reads. First its shape, against the
+/// extraction file's own JSON Schema (<see cref="ExtractionFileSchema"/>); a file of the wrong shape stops
+/// there. Then what it says, against the API's target schema - its version, tables and columns that exist,
+/// required columns mapped, a join on every child table and on no other, a nested child's parent keys left
+/// to the engine, a by-key child's joined on a parent key that names one record, null values that fit their
+/// column - and against what the engine can run: a reader and an order it has, a usable name glob, XPaths
+/// and patterns that compile. Each stage reports every problem at once, each with the path to where it
+/// sits. Nothing here touches the disk.
 /// </summary>
 internal sealed class ExtractionFileParser
 {
+    /// <summary>The one version of the extraction file format this engine reads.</summary>
+    public const int FormatVersion = 1;
+
     /// <summary>The only reader built so far.</summary>
     private const string XmlReader = "xml";
 
@@ -29,6 +34,10 @@ internal sealed class ExtractionFileParser
     private const string Mapped = "mapped";
 
     private const string Accumulate = "accumulate";
+
+    private const string Nested = "nested";
+
+    private const string ByKey = "by_key";
 
     private static readonly JsonDocumentOptions DocumentOptions = new() { AllowDuplicateProperties = false };
 
@@ -62,6 +71,12 @@ internal sealed class ExtractionFileParser
 
         using (document)
         {
+            var otherVersion = OtherFormatVersion(document.RootElement);
+            if (otherVersion is not null)
+            {
+                return otherVersion.Value;
+            }
+
             var jsonSchemaErrors = ExtractionFileSchema.Check(document.RootElement);
             if (jsonSchemaErrors.Count > 0)
             {
@@ -76,6 +91,18 @@ internal sealed class ExtractionFileParser
         }
     }
 
+    // A file written in another version of the format may have another shape, so its version is checked
+    // before its shape: which version this engine reads is what its writer needs to hear. A file without one
+    // is left to the JSON Schema, which requires it.
+    private static Error? OtherFormatVersion(JsonElement file) =>
+        file.ValueKind == JsonValueKind.Object
+        && file.TryGetProperty("format_version", out var version)
+        && !(version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var number) && number == FormatVersion)
+            ? Error.Validation(
+                ExtractionErrorCodes.FormatVersion,
+                $"format_version is {(version.ValueKind == JsonValueKind.String ? $"'{version.GetString()}'" : version.GetRawText())}, but this engine reads format version {FormatVersion}")
+            : null;
+
     private ExtractionPlan ReadFile(FileDocument file)
     {
         // A target schema change can invalidate an approved file, so a file written for another version is refused.
@@ -85,22 +112,23 @@ internal sealed class ExtractionFileParser
             _errors.Add(Error.Validation(ExtractionErrorCodes.SchemaVersion, $"schema names '{file.Schema}', but this API reads {expected}"));
         }
 
-        var inputs = new Dictionary<string, InputPlan>(StringComparer.Ordinal);
-        foreach (var (name, input) in file.Inputs)
+        var fileKinds = new Dictionary<string, FileKindPlan>(StringComparer.Ordinal);
+        foreach (var (name, fileKind) in file.Files)
         {
-            var plan = ReadInput(name, input, $"inputs.{name}");
+            var plan = ReadFileKind(name, fileKind, $"files.{name}");
             if (plan is not null)
             {
-                inputs.Add(name, plan);
+                fileKinds.Add(name, plan);
             }
         }
 
-        var tables = ReadTables(file.Tables, inputs);
-        return new ExtractionPlan(file.Source, [.. inputs.Values], tables, Undecided());
+        var tables = ReadTables(file.Tables, fileKinds);
+        return new ExtractionPlan(file.Source, [.. fileKinds.Values], tables, Undecided());
     }
 
-    // The target schema's columns with no line, in its order - minus a child table's key to its parent,
-    // which the engine fills from the parent record and is never the file's to decide.
+    // The target schema's columns with no line, in its order - minus a child table's key to its parent: a
+    // nested child's is the engine's to fill from the parent record, a by-key child's has a mapped line or
+    // the file does not load, and a table the file does not map leaves it to whichever join maps it.
     private List<string> Undecided() =>
     [
         .. _schema.Tables.SelectMany(table => table.Fields
@@ -108,28 +136,28 @@ internal sealed class ExtractionFileParser
             .Select(field => GapList.Column(table.Name, field.Name))),
     ];
 
-    // A foreign key to another table makes a table that table's child: read under its records, with the
-    // key's columns filled by the engine from the parent record.
+    // A foreign key to another table makes a table that table's child: nested, read under its records with
+    // the key's columns filled by the engine from the parent record; or by key, reading them itself.
     private static List<SchemaForeignKey> ParentKeys(SchemaTable table) =>
         [.. table.ForeignKeys.Where(key => key.ReferencedTable != table.Name)];
 
     private static bool IsParentKey(SchemaTable table, string column) =>
         ParentKeys(table).Any(key => key.Fields.Contains(column));
 
-    private InputPlan? ReadInput(string name, InputDocument input, string path)
+    private FileKindPlan? ReadFileKind(string name, FileKindDocument fileKind, string path)
     {
-        if (input.Reader != XmlReader)
+        if (fileKind.Reader != XmlReader)
         {
-            Fail(ExtractionErrorCodes.Unsupported, path, $"names reader '{input.Reader}'; the only reader is '{XmlReader}'");
+            Fail(ExtractionErrorCodes.Unsupported, path, $"names reader '{fileKind.Reader}'; the only reader is '{XmlReader}'");
         }
 
-        if (input.Order is not null && input.Order != FileNameOrder)
+        if (fileKind.Order is not null && fileKind.Order != FileNameOrder)
         {
-            Fail(ExtractionErrorCodes.Unsupported, path, $"names order '{input.Order}'; the only order is '{FileNameOrder}'");
+            Fail(ExtractionErrorCodes.Unsupported, path, $"names order '{fileKind.Order}'; the only order is '{FileNameOrder}'");
         }
 
         var namespaces = new XmlNamespaceManager(new NameTable());
-        foreach (var (prefix, uri) in input.Namespaces ?? [])
+        foreach (var (prefix, uri) in fileKind.Namespaces ?? [])
         {
             try
             {
@@ -142,12 +170,12 @@ internal sealed class ExtractionFileParser
             }
         }
 
-        if (input.Reader != XmlReader)
+        if (fileKind.Reader != XmlReader)
         {
             return null;
         }
 
-        var glob = input.Files;
+        var glob = fileKind.Name;
         var segments = glob.Split('/');
         var directory = segments[..^1];
         var problem =
@@ -157,16 +185,16 @@ internal sealed class ExtractionFileParser
             : null;
         if (problem is not null)
         {
-            Invalid(path, $"has files '{glob}', which {problem}");
+            Invalid(path, $"has name '{glob}', which {problem}");
             return null;
         }
 
-        return new InputPlan(name, glob, string.Join('/', directory), segments[^1], namespaces);
+        return new FileKindPlan(name, glob, string.Join('/', directory), segments[^1], namespaces);
     }
 
-    private List<TablePlan> ReadTables(Dictionary<string, TableDocument> tables, IReadOnlyDictionary<string, InputPlan> inputs)
+    private List<TablePlan> ReadTables(Dictionary<string, TableDocument> tables, IReadOnlyDictionary<string, FileKindPlan> fileKinds)
     {
-        // Every table the file maps that the target schema has, with the table it is read under.
+        // Every table the file maps that the target schema has, with the table it is a child of.
         var mapped = new List<MappedTable>();
         foreach (var (name, table) in tables)
         {
@@ -196,88 +224,105 @@ internal sealed class ExtractionFileParser
         var reached = new HashSet<string>(StringComparer.Ordinal);
         foreach (var table in mapped.Where(table => table.Parent is null))
         {
-            var plan = ReadTable(table, inputs, null, mapped, reached);
+            var plan = ReadTable(table, fileKinds, null, null, mapped, reached);
             if (plan is not null)
             {
                 plans.Add(plan);
             }
         }
 
-        // A child table is read only under its parent's records, so one whose parent is never read is never read.
+        // A child table is read only with its parent's records, so one whose parent is never read is never read.
+        // What it says about its join is checked all the same.
         foreach (var table in mapped.Where(table => !reached.Contains(table.Table.Name)))
         {
+            ReadJoin(table);
+            var tied = table.Document.Record.Join == ByKey ? "joins" : "is read under";
             Invalid(
                 table.Path,
                 tables.ContainsKey(table.Parent!)
-                    ? $"is read under its parent table '{table.Parent}', which is not read from any input"
-                    : $"is read under its parent table '{table.Parent}', which the extraction file does not map");
+                    ? $"{tied} its parent table '{table.Parent}', which is not read itself"
+                    : $"{tied} its parent table '{table.Parent}', which the extraction file does not map");
         }
 
         return plans;
     }
 
     /// <summary>
-    /// Reads one table and, under it, every table the file maps as its child. A top-level table names
-    /// its input; a child table is read from <paramref name="parentInput"/>, its parent's.
+    /// Reads one table and, under it, every table the file maps as its child. A top-level table and a
+    /// by-key child are read on their own, from the file kind their record names; a nested child is read
+    /// from <paramref name="parentFileKind"/>, its parent's.
     /// </summary>
+    /// <param name="parent">The table it is a child of; null for a top-level table.</param>
     private TablePlan? ReadTable(
         MappedTable table,
-        IReadOnlyDictionary<string, InputPlan> inputs,
-        InputPlan? parentInput,
+        IReadOnlyDictionary<string, FileKindPlan> fileKinds,
+        MappedTable? parent,
+        FileKindPlan? parentFileKind,
         IReadOnlyList<MappedTable> mapped,
         HashSet<string> reached)
     {
         reached.Add(table.Table.Name);
         var path = table.Path;
-        var input = parentInput;
         var record = table.Document.Record;
-        if (table.Parent is not null)
+
+        // A child that does not say how it joins is read as nested, so that what is under it is still checked.
+        var join = ReadJoin(table);
+        JoinKind? readAs = table.Parent is null ? null : join ?? JoinKind.Nested;
+
+        FileKindPlan? fileKind;
+        if (readAs is JoinKind.Nested)
         {
-            if (record.Input is not null)
+            fileKind = parentFileKind;
+            if (record.File is not null)
             {
-                Invalid($"{path}.record", $"names input '{record.Input}'; a child table is read from its parent's records, so its record names only a path");
-            }
-
-            // A child record recurs with its parent: the parent's repeats says how.
-            if (table.Document.Repeats is not null)
-            {
-                Invalid($"{path}.repeats", "is declared on a child table; only a top-level table repeats, as a child table is read under its parent's records");
+                Invalid($"{path}.record", $"names file '{record.File}'; a nested child is read from its parent's records, so its record names none");
             }
         }
-        else if (record.Input is null)
+        else
         {
-            Invalid($"{path}.record", "needs an 'input': a top-level table is read from one of the file's inputs");
-        }
-        else if (!inputs.TryGetValue(record.Input, out input))
-        {
-            Invalid($"{path}.record", $"names input '{record.Input}', which the extraction file does not declare (or declares wrongly)");
+            fileKind = OwnFileKind(table, fileKinds);
         }
 
-        if (input is not null)
+        if (join is JoinKind.ByKey)
         {
-            CheckSelector(record.Path, input, $"{path}.record.path");
+            CheckByKey(table, parent!);
         }
 
-        // A child table's parent keys - the columns of its foreign keys to its parent - are the engine's to
-        // fill from the parent record, never a line's.
+        // A child's records belong to its parent's, so the parent's repeats says how they recur.
+        if (table.Parent is not null && table.Document.Repeats is not null)
+        {
+            Invalid($"{path}.repeats", "is declared on a child table; only a top-level table repeats, as a child table's records belong to its parent's");
+        }
+
+        if (fileKind is not null)
+        {
+            CheckSelector(record.Select, fileKind, $"{path}.record.select");
+        }
+
+        // The columns of a child's foreign key to its parent. A nested child's are the engine's to fill from
+        // the parent record, never a line's; a by-key child's must be mapped, as the key it is joined on. A
+        // child that does not say how it joins has them neither refused nor required.
         var parentKeys = table.ParentKeys.SelectMany(key => key.Fields).ToHashSet(StringComparer.Ordinal);
+        var engineFilled = join is JoinKind.Nested ? parentKeys : [];
+        var joinKey = join is JoinKind.ByKey ? parentKeys : [];
         var columns = new List<ColumnPlan>();
         foreach (var (column, line) in table.Document.Columns)
         {
             _lines.Add((table.Table.Name, column));
-            var plan = ReadLine(table, parentKeys, column, line, input, $"{path}.columns.{column}");
+            var plan = ReadLine(table, engineFilled, column, line, fileKind, $"{path}.columns.{column}");
             if (plan is not null)
             {
                 columns.Add(plan);
             }
         }
 
-        CheckRequiredColumns(table.Table, parentKeys, table.Document.Columns, path);
+        // A top-level table has no parent keys, and a child that does not say how it joins has them all exempt.
+        CheckRequiredColumns(table.Table, join is null ? parentKeys : engineFilled, joinKey, table.Document.Columns, path);
 
         var children = new List<TablePlan>();
         foreach (var child in mapped.Where(child => child.Parent == table.Table.Name))
         {
-            var plan = ReadTable(child, inputs, input, mapped, reached);
+            var plan = ReadTable(child, fileKinds, table, fileKind, mapped, reached);
             if (plan is not null)
             {
                 children.Add(plan);
@@ -288,40 +333,140 @@ internal sealed class ExtractionFileParser
         RepeatStrategy? repeats = table.Parent is not null ? null
             : table.Document.Repeats == Accumulate ? RepeatStrategy.Accumulate
             : RepeatStrategy.Once;
-        return input is null
+        return fileKind is null
             ? null
-            : new TablePlan(table.Table, input, record.Path, columns, table.ParentKeys, children, repeats);
+            : new TablePlan(table.Table, fileKind, record.Select, columns, readAs, table.ParentKeys, children, repeats);
+    }
+
+    /// <summary>
+    /// How a child table says it is tied to its parent, which it must; null for a child that does not say,
+    /// and for a top-level table, which may not.
+    /// </summary>
+    private JoinKind? ReadJoin(MappedTable table)
+    {
+        // The JSON Schema holds `join` to its two values.
+        var record = table.Document.Record;
+        JoinKind? join = record.Join switch
+        {
+            null => null,
+            Nested => JoinKind.Nested,
+            _ => JoinKind.ByKey,
+        };
+
+        if (table.Parent is null)
+        {
+            if (join is not null)
+            {
+                Invalid(
+                    $"{table.Path}.record.join",
+                    $"is '{record.Join}', but {table.Table.Name} has no foreign key to another table, so it has no parent to join");
+            }
+
+            return null;
+        }
+
+        if (join is null)
+        {
+            Invalid(
+                $"{table.Path}.record",
+                $"needs a 'join': {table.Table.Name} has a foreign key to {table.Parent}, so it says how it is tied to it, 'nested' or 'by_key'");
+        }
+
+        return join;
+    }
+
+    /// <summary>The file kind a top-level table or a by-key child is read from on its own: the one its record names.</summary>
+    private FileKindPlan? OwnFileKind(MappedTable table, IReadOnlyDictionary<string, FileKindPlan> fileKinds)
+    {
+        var file = table.Document.Record.File;
+        if (file is null)
+        {
+            Invalid(
+                $"{table.Path}.record",
+                table.Parent is null
+                    ? "needs a 'file': a top-level table is read from one of the extraction file's file kinds"
+                    : "needs a 'file': a by_key child is read on its own, from one of the extraction file's file kinds");
+            return null;
+        }
+
+        if (!fileKinds.TryGetValue(file, out var fileKind))
+        {
+            Invalid($"{table.Path}.record", $"names file '{file}', which the extraction file's files do not declare (or declare wrongly)");
+        }
+
+        return fileKind;
+    }
+
+    // A by-key child is attached to the one parent record its key names, so that key must name one record:
+    // the parent is a top-level table that repeats once, and the child's foreign key references its primary
+    // key. Which column points where is the target schema's foreign key, never the extraction file's.
+    private void CheckByKey(MappedTable table, MappedTable parent)
+    {
+        var path = $"{table.Path}.record.join";
+        var name = parent.Table.Name;
+        var primaryKey = parent.Table.PrimaryKey;
+        if (parent.Parent is not null)
+        {
+            Fail(ExtractionErrorCodes.Unsupported, path, $"is 'by_key', but {name} is a child table itself; a by_key child joins a top-level table");
+        }
+
+        if (parent.Document.Repeats == Accumulate)
+        {
+            Invalid(path, $"is 'by_key', but {name} repeats accumulate, so a key may name several of its records; a by_key child joins a table that repeats once");
+        }
+
+        if (primaryKey.Count == 0)
+        {
+            Invalid(path, $"is 'by_key', but {name} has no primary key for it to join on");
+        }
+        else if (table.ParentKeys.Count > 1)
+        {
+            Fail(
+                ExtractionErrorCodes.Unsupported,
+                path,
+                $"is 'by_key', but {table.Table.Name} has {table.ParentKeys.Count} foreign keys to {name}; a by_key child is joined on one");
+        }
+        else if (!table.ParentKeys[0].ReferencedFields.Order(StringComparer.Ordinal).SequenceEqual(primaryKey.Order(StringComparer.Ordinal), StringComparer.Ordinal))
+        {
+            Fail(
+                ExtractionErrorCodes.Unsupported,
+                path,
+                $"is 'by_key', but {table.Table.Name}'s foreign key references {string.Join(", ", table.ParentKeys[0].ReferencedFields)} of {name}, not its primary key ({string.Join(", ", primaryKey)})");
+        }
     }
 
     // A column the target schema requires cannot be left empty, so the file must say where its value is:
-    // neither leaving it undecided nor declaring that the source has none will do. A parent key is
-    // required too, but the engine fills it.
+    // neither leaving it undecided nor declaring that the source has none will do. A nested child's parent
+    // key is required too, but the engine fills it. A by-key child's join key is required whatever the
+    // target schema says, since without it the child is attached to no parent.
     private void CheckRequiredColumns(
         SchemaTable table,
-        IReadOnlySet<string> parentKeys,
+        IReadOnlySet<string> exempt,
+        IReadOnlySet<string> joinKey,
         Dictionary<string, LineDocument> lines,
         string path)
     {
-        foreach (var field in table.Fields.Where(field => field.Required && !parentKeys.Contains(field.Name)))
+        foreach (var field in table.Fields.Where(field => (field.Required && !exempt.Contains(field.Name)) || joinKey.Contains(field.Name)))
         {
             var decision = lines.GetValueOrDefault(field.Name)?.Decision;
             if (decision != Mapped)
             {
                 var has = decision is null ? "it has none" : $"it has decision '{decision}'";
+                var why = field.Required ? "is required by the target schema" : $"is the key {table.Name} is joined to its parent on";
                 Fail(
                     ExtractionErrorCodes.RequiredColumnNotMapped,
                     $"{path}.columns.{field.Name}",
-                    $"is required by the target schema, so it needs a mapped line; {has}");
+                    $"{why}, so it needs a mapped line; {has}");
             }
         }
     }
 
     private ColumnPlan? ReadLine(
         MappedTable table,
-        IReadOnlySet<string> parentKeys,
+        IReadOnlySet<string> engineFilled,
         string column,
         LineDocument line,
-        InputPlan? input,
+        FileKindPlan? fileKind,
         string path)
     {
         var field = table.Table.Fields.FirstOrDefault(candidate => candidate.Name == column);
@@ -331,8 +476,8 @@ internal sealed class ExtractionFileParser
             return null;
         }
 
-        // Which record a child belongs to is never left to a selector - nor to a no_source line.
-        if (parentKeys.Contains(column))
+        // Which record a nested child belongs to is never left to a selector - nor to a no_source line.
+        if (engineFilled.Contains(column))
         {
             Fail(ExtractionErrorCodes.EngineFilledColumn, path, $"is filled by the engine from the {table.Parent} record it is read under; leave it out");
             return null;
@@ -345,9 +490,9 @@ internal sealed class ExtractionFileParser
 
         // The JSON Schema holds a mapped line to a select.
         var select = line.Select ?? throw new InvalidOperationException("The JSON Schema let through a mapped line without a select.");
-        if (input is not null)
+        if (fileKind is not null)
         {
-            CheckSelector(select, input, $"{path}.select");
+            CheckSelector(select, fileKind, $"{path}.select");
         }
 
         Regex? match = null;
@@ -395,12 +540,12 @@ internal sealed class ExtractionFileParser
     }
 
     // An XPath is checked by evaluating it against an empty element: that compiles it and resolves its
-    // prefixes against the input's namespaces, without reading any data.
-    private void CheckSelector(string xpath, InputPlan input, string path)
+    // prefixes against the file kind's namespaces, without reading any data.
+    private void CheckSelector(string xpath, FileKindPlan fileKind, string path)
     {
         try
         {
-            new XElement("probe").XPathEvaluate(xpath, input.Namespaces);
+            new XElement("probe").XPathEvaluate(xpath, fileKind.Namespaces);
         }
         catch (XPathException exception)
         {
@@ -414,23 +559,23 @@ internal sealed class ExtractionFileParser
         _errors.Add(Error.Validation(code, $"{path} {reason}"));
 
     // The file as JSON, once its JSON Schema has held it to its shape: what the schema requires is never
-    // null. `about` is not read: it is for reviewers.
+    // null. `format_version` has been read already, and `about` is not read: it is for reviewers.
     private sealed record FileDocument(
         string Source,
         string Schema,
-        Dictionary<string, InputDocument> Inputs,
+        Dictionary<string, FileKindDocument> Files,
         Dictionary<string, TableDocument> Tables);
 
-    private sealed record InputDocument(string Reader, string Files, string? Order, Dictionary<string, string>? Namespaces);
+    private sealed record FileKindDocument(string Reader, string Name, string? Order, Dictionary<string, string>? Namespaces);
 
     private sealed record TableDocument(RecordDocument Record, string? Repeats, Dictionary<string, LineDocument> Columns);
 
-    private sealed record RecordDocument(string? Input, string Path);
+    private sealed record RecordDocument(string? Join, string? File, string Select);
 
     private sealed record LineDocument(string Decision, string? Select, List<string>? NullValues, string? Match);
 
     /// <summary>A table the file maps, before it is read.</summary>
-    /// <param name="Parent">The table it is read under, named by its foreign keys; null for a top-level table.</param>
+    /// <param name="Parent">The table it is a child of, named by its foreign keys; null for a top-level table.</param>
     /// <param name="ParentKeys">Its foreign keys to <paramref name="Parent"/>.</param>
     private sealed record MappedTable(
         SchemaTable Table,

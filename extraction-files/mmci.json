@@ -1,17 +1,18 @@
 {
+  "format_version": 1,
   "source": "mmci",
   "schema": "biobank-api@1",
-  "inputs": {
+  "files": {
     "exports": {
       "reader": "xml",
-      "files": "*.xml",
+      "name": "*.xml",
       "order": "file-name",
       "namespaces": { "bbm": "http://www.bbmri.cz/schemas/biobank/data" }
     }
   },
   "tables": {
     "patient": {
-      "record": { "input": "exports", "path": "/bbm:patient" },
+      "record": { "file": "exports", "select": "/bbm:patient" },
       "repeats": "accumulate",
       "columns": {
         "patient_id": {
@@ -53,7 +54,7 @@
       }
     },
     "tissue_sample": {
-      "record": { "path": "bbm:LTS/bbm:tissue" },
+      "record": { "join": "nested", "select": "bbm:LTS/bbm:tissue" },
       "columns": {
         "sample_id": {
           "decision": "mapped",
@@ -135,7 +136,7 @@
       }
     },
     "serum_sample": {
-      "record": { "path": "bbm:LTS/bbm:serum" },
+      "record": { "join": "nested", "select": "bbm:LTS/bbm:serum" },
       "columns": {
         "sample_id": {
           "decision": "mapped",
@@ -202,7 +203,7 @@
       }
     },
     "genome_sample": {
-      "record": { "path": "bbm:LTS/bbm:genome" },
+      "record": { "join": "nested", "select": "bbm:LTS/bbm:genome" },
       "columns": {
         "sample_id": {
           "decision": "mapped",
@@ -264,7 +265,7 @@
       }
     },
     "diagnostic_specimen": {
-      "record": { "path": ".//bbm:diagnosisMaterial" },
+      "record": { "join": "nested", "select": ".//bbm:diagnosisMaterial" },
       "columns": {
         "sample_id": {
           "decision": "mapped",

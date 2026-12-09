@@ -2,12 +2,13 @@ namespace ExtractionEngine;
 
 /// <summary>
 /// One record of a target schema table, as the extraction read and decoded it: a value for every column
-/// of the table, and the child records read under it.
+/// of the table, and the child records under it - read under it, or joined to it by key.
 /// </summary>
 /// <remarks>
 /// <see cref="Values"/> holds every column the target schema gives the table, whether or not the
 /// extraction file maps it: a column it has no line for, or a <c>no_source</c> one, is null - or, for a
-/// list, empty. A child record's parent keys hold the values of the parent record it was read under.
+/// list, empty. A child record's parent keys hold the values of its parent record: a nested child's are
+/// filled from the record it was read under, and a by-key child's are what it read, which matched it.
 /// Each value is held as its column's type decodes it: a <see cref="string"/>, an
 /// <see cref="int"/>, a <see cref="double"/>, a <see cref="bool"/>, a <see cref="DateOnly"/>, a <see cref="DateTime"/> or a list of
 /// strings. The typed getters read it back; asking for a column the table does not have, or as a type it
@@ -37,7 +38,7 @@ public sealed class ExtractedRecord
     public IReadOnlyDictionary<string, object?> Values { get; }
 
     /// <summary>
-    /// The records of the child tables read under this one: table by table, in the order the extraction
+    /// The records of the child tables under this one, nested or by key alike: table by table, in the order the extraction
     /// file lists them, and each table's in the order they were read.
     /// </summary>
     public IReadOnlyList<ExtractedRecord> Children { get; }

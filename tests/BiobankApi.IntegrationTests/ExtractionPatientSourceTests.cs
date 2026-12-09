@@ -625,7 +625,7 @@ public sealed class ExtractionPatientSourceTests
         var result = Source(MmciExtractionFile, Path.Join(ExportsPath, "does-not-exist")).ParsePatients();
 
         Assert.True(result.IsError);
-        Assert.Equal("Extraction.InputDirectoryMissing", result.FirstError.Code);
+        Assert.Equal("Extraction.DirectoryMissing", result.FirstError.Code);
     }
 
     private static ExportParseResult Parse(ExportDirectory exports)

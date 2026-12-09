@@ -3,12 +3,12 @@ using ExtractionEngine.Files;
 
 namespace ExtractionEngine.Reading;
 
-/// <summary>One data file of an input.</summary>
+/// <summary>One data file of a file kind.</summary>
 /// <param name="Path">Where it is on disk.</param>
 /// <param name="Name">Its path relative to the data directory, with '/' between directories, as errors name it.</param>
 internal sealed record DataFile(string Path, string Name);
 
-/// <summary>Finds the data files an input's glob matches, in the input's order.</summary>
+/// <summary>Finds the data files a file kind's name glob matches, in the file kind's order.</summary>
 internal static class DataFiles
 {
     // Matched regardless of case: the exports are named `.XML` on the biobank host and `.xml` elsewhere.
@@ -20,24 +20,24 @@ internal static class DataFiles
     };
 
     /// <summary>
-    /// The input's data files sorted ordinally by name, or an error when its directory is missing or no
+    /// The file kind's data files sorted ordinally by name, or an error when its directory is missing or no
     /// file matches - the extraction would otherwise look like a successful read of nothing.
     /// </summary>
-    public static ErrorOr<IReadOnlyList<DataFile>> Find(string dataDirectory, InputPlan input)
+    public static ErrorOr<IReadOnlyList<DataFile>> Find(string dataDirectory, FileKindPlan fileKind)
     {
-        var directory = Path.Join(dataDirectory, input.Directory);
+        var directory = Path.Join(dataDirectory, fileKind.Directory);
         if (!Directory.Exists(directory))
         {
-            return Error.Failure(ExtractionErrorCodes.InputDirectoryMissing, $"input '{input.Name}': directory not found: {directory}");
+            return Error.Failure(ExtractionErrorCodes.DirectoryMissing, $"files.{fileKind.Name}: directory not found: {directory}");
         }
 
-        var files = Directory.EnumerateFiles(directory, input.FilePattern, Options)
+        var files = Directory.EnumerateFiles(directory, fileKind.FilePattern, Options)
             .Select(path => new DataFile(path, Path.GetRelativePath(dataDirectory, path).Replace(Path.DirectorySeparatorChar, '/')))
             .OrderBy(file => file.Name, StringComparer.Ordinal)
             .ToList();
 
         return files.Count > 0
             ? files
-            : Error.Failure(ExtractionErrorCodes.NoDataFiles, $"input '{input.Name}': no data file matches '{input.Glob}' in {dataDirectory}");
+            : Error.Failure(ExtractionErrorCodes.NoDataFiles, $"files.{fileKind.Name}: no data file matches '{fileKind.Glob}' in {dataDirectory}");
     }
 }

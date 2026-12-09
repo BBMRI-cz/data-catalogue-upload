@@ -2,7 +2,7 @@ namespace ExtractionEngine;
 
 /// <summary>
 /// How the records of a top-level table recur across data files - its <c>repeats</c> in the extraction
-/// file. Only a top-level table has one: a child table is read under its parent's records. The result
+/// file. Only a top-level table has one: a child table's records belong to its parent's. The result
 /// reports it, so an API knows whether it has copies to fold.
 /// </summary>
 public enum RepeatStrategy

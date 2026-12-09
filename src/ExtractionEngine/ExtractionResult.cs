@@ -7,7 +7,8 @@ namespace ExtractionEngine;
 /// <param name="Source">The extraction file's <c>source</c>: which source the records came from.</param>
 /// <param name="FileHash">The sha256 of the extraction file that was run.</param>
 /// <param name="Records">The top-level records, in the order the data files and their elements came.</param>
-/// <param name="Errors">One error per top-level record that failed; none of its values is in <see cref="Records"/>.</param>
+/// <param name="Errors">One error per top-level record that failed, none of whose values is in <see cref="Records"/>;
+/// and one per by-key child record that no record was found for.</param>
 /// <param name="Gaps">The columns nobody decided, and the mapped lines that found nothing.</param>
 /// <param name="Repeats">How each top-level table the file maps recurs across data files, by table name:
 /// under <see cref="RepeatStrategy.Once"/> no two of its records share a key, and under
@@ -22,8 +23,9 @@ public sealed record ExtractionResult(
     IReadOnlyDictionary<string, RepeatStrategy> Repeats);
 
 /// <summary>
-/// A top-level record that failed, and with it everything read under it: a value that did not decode,
-/// or a data file that could not be read at all.
+/// A top-level record that failed, and with it everything under it: a value that did not decode, or a
+/// data file that could not be read at all. Or a by-key child record that failed on its own, because no
+/// parent record holds the key it holds.
 /// </summary>
 /// <param name="DataFile">The data file, relative to the data directory.</param>
 /// <param name="Column">The column whose value failed - named with its table, as <c>table.column</c>, when

@@ -231,25 +231,25 @@ public sealed class ChildTableTests
         Assert.Equal(
             [
                 "tables.pet is read under its parent table 'person', which the extraction file does not map",
-                "tables.toy is read under its parent table 'pet', which is not read from any input",
+                "tables.toy is read under its parent table 'pet', which is not read itself",
             ],
             result.Errors.Select(error => error.Description));
     }
 
     [Fact]
-    public void AChildTablesRecordThatNamesAnInputStopsTheExtraction()
+    public void ANestedChildsRecordThatNamesAFileStopsTheExtraction()
     {
         using var data = new DataDirectory().With("a.xml", People("""<person id="P1"><pets><pet id="D1"/></pets></person>"""));
 
         var result = TryExtract(
             data,
             TopLevel("person", "/p:people/p:person", ("person_id", Mapped("@id"))),
-            Table("pet", """{ "input": "people", "path": "p:pets/p:pet" }""", [("pet_id", Mapped("@id"))]));
+            Table("pet", """{ "join": "nested", "file": "people", "select": "p:pets/p:pet" }""", [("pet_id", Mapped("@id"))]));
 
         Assert.True(result.IsError);
         Assert.Equal("ExtractionFile.Invalid", result.FirstError.Code);
         Assert.Equal(
-            "tables.pet.record names input 'people'; a child table is read from its parent's records, so its record names only a path",
+            "tables.pet.record names file 'people'; a nested child is read from its parent's records, so its record names none",
             result.FirstError.Description);
     }
 
@@ -287,7 +287,7 @@ public sealed class ChildTableTests
         Assert.Equal(
             [
                 "tables.vet_bill has foreign keys to person and pet; the engine reads a child table under one parent table",
-                "tables.bill_line is read under its parent table 'vet_bill', which is not read from any input",
+                "tables.bill_line is read under its parent table 'vet_bill', which is not read itself",
             ],
             result.Errors.Select(error => error.Description));
     }
@@ -308,22 +308,23 @@ public sealed class ChildTableTests
     /// <summary>An extraction file reading every <c>.xml</c> file of the data directory, mapping <paramref name="tables"/>.</summary>
     private static string ExtractionFileText(string[] tables) => $$"""
         {
+          "format_version": 1,
           "source": "test-source",
           "schema": "test-api@1",
-          "inputs": {
-            "people": { "reader": "xml", "files": "*.xml", "order": "file-name", "namespaces": { "p": "{{Namespace}}" } }
+          "files": {
+            "people": { "reader": "xml", "name": "*.xml", "order": "file-name", "namespaces": { "p": "{{Namespace}}" } }
           },
           "tables": { {{string.Join(", ", tables)}} }
         }
         """;
 
-    /// <summary>A top-level table: its records are read from the <c>people</c> input.</summary>
+    /// <summary>A top-level table: its records are read from the <c>people</c> files.</summary>
     private static string TopLevel(string table, string path, params (string Column, string Line)[] lines) =>
-        Table(table, $$"""{ "input": "people", "path": "{{path}}" }""", lines);
+        Table(table, $$"""{ "file": "people", "select": "{{path}}" }""", lines);
 
     /// <summary>A child table: its records are read relative to each record of its parent.</summary>
     private static string Child(string table, string path, params (string Column, string Line)[] lines) =>
-        Table(table, $$"""{ "path": "{{path}}" }""", lines);
+        Table(table, $$"""{ "join": "nested", "select": "{{path}}" }""", lines);
 
     private static string Table(string table, string record, (string Column, string Line)[] lines) =>
         $$"""
