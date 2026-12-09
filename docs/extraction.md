@@ -13,10 +13,11 @@ far it covers:
 
 - [The engine](#the-engine) - the shared library, its one entry point and where it may be used.
 - [The target schema](#the-target-schema) - what an API publishes about the columns it stores.
-- [The extraction file](#the-extraction-file) - how a source is read: its inputs, its tables and a line
-  per column.
-- [Child tables and parent keys](#child-tables-and-parent-keys) - how a table is read under its parent's
-  records, and how the engine fills the keys that tie them.
+- [The extraction file](#the-extraction-file) - how a source is read: its format version, its file
+  kinds, its tables and a line per column.
+- [Child tables and joins](#child-tables-and-joins) - how a child table is tied to its parent: `nested`,
+  read inside each parent record with its parent keys filled by the engine, or `by_key`, read on its own
+  and attached through the target schema's foreign key.
 - [Repeats](#repeats) - how a record that recurs across data files is read, `once` or `accumulate`; how
   biobank_api folds a patient's weekly exports; and the consent rule it applies either way.
 - [Load checks](#load-checks) - what a file must pass, against its own JSON Schema and the target
@@ -210,9 +211,10 @@ It has five tables:
   and so is `ingest_run`, which records what an ingest did rather than what a source holds.
 - **The sample and specimen tables have no primary key**, because one sample id spans several rows -
   one per biopsy × predictive number.
-- **The child tables' `patient_id` is the foreign key to their patient.** The engine fills it from the
-  patient record a sample was read under ([Child tables and parent keys](#child-tables-and-parent-keys)),
-  so an extraction file has no line for it - the load checks refuse one.
+- **The child tables' `patient_id` is the foreign key to their patient.** Read `nested`, as MMCI's file
+  reads them, the engine fills it from the patient record a sample was read under
+  ([Child tables and joins](#child-tables-and-joins)), so the extraction file has no line for it - the load
+  checks refuse one.
 - **`sex` and `retrieved` carry `categories`** that mirror the domain enums `Sex` (`male`, `female`) and
   `Retrieved` (`operational`, `unknown`).
 - **A column is `required` exactly when the database cannot leave it empty**: `patient_id`, and each
@@ -246,9 +248,11 @@ It mirrors the six tables sequencing_api stores (#152):
 - **`analysis.file_names` lists the files an analysis left**, as read, relative to its folder
   (`p0001.bam`, `Reports/p0001_Coverage_Curve_Report1.txt`). sequencing_api computes `file_roles` from
   them with its own rules, so a source states what it holds and never what a file is for.
-- **`run_sample`, `analysis` and `quality_metrics` are children**, each of the table above it, so the
-  engine fills their parent keys (`run_id`, then `run_id` and `pseudonymized_predictive_number`) from the
-  record they were read under. `library` and `predictive_mapping` are top-level tables.
+- **`run_sample`, `analysis` and `quality_metrics` are children**, each of the table above it, so an
+  extraction file says how each joins its parent. `nested`, the engine fills its parent keys (`run_id`,
+  then `run_id` and `pseudonymized_predictive_number`) from the record it was read under; `run_sample` may
+  instead join `sequencing_run` `by_key`, while `analysis` and `quality_metrics`, whose parents are child
+  tables themselves, can only be nested. `library` and `predictive_mapping` are top-level tables.
 - **It is the first target schema with `number` columns**: the run's `percentage_q30`,
   `percentage_clusters_passing_filter`, `cluster_density` and `estimated_yield`, and `median_read_depth`.
 - **`cluster_count_passing_filter` is stored in 64 bits but published as `integer`**, which the engine
@@ -273,19 +277,20 @@ per source, and the same files always give the same records. It is JSON:
 
 ```json
 {
+  "format_version": 1,
   "source": "mmci",
   "schema": "biobank-api@1",
-  "inputs": {
+  "files": {
     "exports": {
       "reader": "xml",
-      "files": "*.xml",
+      "name": "*.xml",
       "order": "file-name",
       "namespaces": { "bbm": "http://www.bbmri.cz/schemas/biobank/data" }
     }
   },
   "tables": {
     "patient": {
-      "record": { "input": "exports", "path": "/bbm:patient" },
+      "record": { "file": "exports", "select": "/bbm:patient" },
       "columns": {
         "patient_id": { "decision": "mapped", "select": "@id", "about": "The id attribute of <patient>." },
         "birth_month": { "decision": "mapped", "select": "@month", "match": "^(?:--)?([+-]?[0-9]+)$" },
@@ -293,7 +298,7 @@ per source, and the same files always give the same records. It is JSON:
       }
     },
     "tissue_sample": {
-      "record": { "path": "bbm:LTS/bbm:tissue" },
+      "record": { "join": "nested", "select": "bbm:LTS/bbm:tissue" },
       "columns": {
         "sample_id": { "decision": "mapped", "select": "@sampleId" },
         "biopsy": { "decision": "mapped", "select": "@biopsy", "null_values": ["-"] }
@@ -305,27 +310,45 @@ per source, and the same files always give the same records. It is JSON:
 
 | Field | Holds |
 |-------|-------|
+| `format_version` | The version of this format the file is written in: `1`, the only one the engine reads ([The format version](#the-format-version)). |
 | `source` | The source the file reads, such as `mmci`: lowercase letters and digits, in words joined by single hyphens (`mou-2`, not `MOU`, `mou_2` or `-mou`), so the run log and the gap list name it the same way everywhere. The result carries it, and the run log's [gap list](#the-gap-list) names it, to say where records came from. |
 | `schema` | The target schema the file was written for, as `name@version` (`biobank-api@1`). |
-| `inputs` | A map from an input's name to how its data files are found and read: `{reader, files, order, namespaces}`. |
+| `files` | A map from a **file kind**'s name to how its data files are found and read: `{reader, name, order, namespaces}`. |
 | `tables` | A map from a target schema table to how its records are read: `{record, repeats, columns}`. |
 
-### Inputs
+### The format version
+
+`format_version` is required, and the engine reads exactly one version, `1`. A file without it fails its
+[JSON Schema](#the-json-schema) check; a file with any other value - `2`, `"1"`, `null` - fails at once with
+`ExtractionFile.FormatVersion` (`format_version is 2, but this engine reads format version 1`), and is not
+checked against this version's shape, since another version may have another.
+
+The version stays `1` until the format is handed to the Tool 1 student. After that, only a change that makes
+an existing file fail, or mean something else, bumps it; a change no existing file notices - a new reader, a
+new optional property - keeps it.
+
+### File kinds
+
+`files` maps each **file kind** - a set of data files one reader reads, such as MMCI's weekly exports - to:
 
 | Field | Holds |
 |-------|-------|
-| `reader` | The reader that reads the input's data files. Only `xml` exists ([The `xml` reader](#the-xml-reader)); each other reader comes with the first source that needs it. |
-| `files` | A glob relative to the data directory - the API's own setting, never a path in the file, so one extraction file works on every host. Directories are separated by `/`; `*` and `?` are the wildcards, in the file name only (`exports/*.xml`, not `*/data.xml`); a glob may not be absolute or hold `.`, `..` or an empty segment. Files are matched regardless of case (MMCI's are `.XML` on the biobank host) and not in subdirectories. |
+| `reader` | The reader that reads the file kind's data files. Only `xml` exists ([The `xml` reader](#the-xml-reader)); each other reader comes with the first source that needs it. |
+| `name` | A glob relative to the data directory - the API's own setting, never a path in the file, so one extraction file works on every host. Directories are separated by `/`; `*` and `?` are the wildcards, in the file name only (`exports/*.xml`, not `*/data.xml`); a glob may not be absolute or hold `.`, `..` or an empty segment. Files are matched regardless of case (MMCI's are `.XML` on the biobank host) and not in subdirectories. |
 | `order` | The order the data files are read in. The only order, and the default, is `file-name`: by path relative to the data directory, compared ordinally. MMCI's file names begin with the export date, so this is oldest first. |
-| `namespaces` | The prefixes the input's XPaths use, as a map from prefix to namespace URI. XPath 1.0 has no default namespace, so an export in one still needs a prefix: `bbm:patient`, not `patient`. |
+| `namespaces` | The prefixes the file kind's XPaths use, as a map from prefix to namespace URI. XPath 1.0 has no default namespace, so an export in one still needs a prefix: `bbm:patient`, not `patient`. |
 
 ### Tables
 
 `tables` maps a target schema table to:
 
-- `record` - where its records are. For a top-level table, `input` names the input and `path` is an
-  XPath in the input's data files; for a [child table](#child-tables-and-parent-keys), `path` alone, an
-  XPath relative to each record of its parent. Each element it matches is one record.
+- `record` - where its records are:
+  - `file` names the file kind they are read from - for a top-level table, and for a child table joined
+    `by_key`;
+  - `select` is an XPath that finds them: in each data file of that file kind, or, for a child table
+    joined `nested`, relative to each record of its parent. Each element it matches is one record;
+  - `join` says how a [child table](#child-tables-and-joins) is tied to its parent, `nested` or `by_key`.
+    Every child table says which, and a top-level table says neither.
 - `repeats` - how a top-level record that recurs across data files is read: `once` (the default) or
   `accumulate` ([Repeats](#repeats)). Only a top-level table takes it.
 - `columns` - a **line** per column.
@@ -343,32 +366,84 @@ Any line may carry `about`, one sentence telling a reviewer where the value come
 it. A column with no line at all is *undecided*, which is not the same as `no_source`: it is also left
 empty, and the [gap list](#the-gap-list) names it.
 
-## Child tables and parent keys
+## Child tables and joins
 
-A target schema table with a **foreign key to another table is a child of that table**: its records are
-read under the parent's records, never on their own. The target schema says which table is whose child -
-the extraction file does not - so biobank-api's `tissue_sample`, `serum_sample`, `genome_sample` and
-`diagnostic_specimen`, each with a foreign key to `patient`, are read under the patient they belong to.
-A table without a foreign key to another table is a **top-level table**, read from an input. A foreign
-key to the table itself does not make it a child.
+A target schema table with a **foreign key to another table is a child of that table**: its records belong
+to the parent's records, and the result returns them under the parent they belong to. The target schema
+says which table is whose child - the extraction file does not - so biobank-api's `tissue_sample`,
+`serum_sample`, `genome_sample` and `diagnostic_specimen`, each with a foreign key to `patient`, come back
+under the patient they belong to. A table without a foreign key to another table is a **top-level table**,
+read from a file kind. A foreign key to the table itself does not make it a child.
 
-- **A child table's `record` names only a `path`**, which is evaluated with each parent record as its
-  context: `bbm:LTS/bbm:tissue` under a `<patient>` finds that patient's tissue samples and no one
-  else's. It is read from its parent's input, so it names none; a `record` that names one is refused.
-- **The engine fills every parent key** - each column of a foreign key to the parent - with the value
-  of the column it references in the parent record it was read under. A sample's `patient_id` is the
-  `patient_id` of the patient it sat in, so which patient a record belongs to is never left to a
-  selector. The [load checks](#load-checks) refuse a line for a parent key, `mapped` or `no_source`.
-- **Children nest**: a child table can have children of its own, each read relative to its parent's
-  records and keyed from them, as deep as the target schema's foreign keys go.
+What the extraction file says is **how** a child is tied to its parent - its `record.join`, which every
+child table states and no top-level table may. There is no default:
+
+| `join` | The child is read | Its parent keys |
+|--------|-------------------|-----------------|
+| `nested` | Inside each parent record: its `select` is evaluated with each parent record as its context, from the parent's file kind, so its `record` names no `file`. | Filled by the engine from the parent record. |
+| `by_key` | On its own: from the file kind its `record.file` names, its `select` evaluated in each of that kind's data files, as a top-level table's is. | Read by lines of its own, like any other column, and matched against the parent's primary key. |
+
+Either way **the result has the same shape**: a by-key child comes back under its parent exactly as a
+nested one does, so an API binds its records without knowing how the source laid them out. Only its
+`DataFile` differs, since every record names the data file it was read from.
+
+### `nested`
+
+- **The `select` is relative to the parent record**: `bbm:LTS/bbm:tissue` under a `<patient>` finds that
+  patient's tissue samples and no one else's.
+- **The engine fills every parent key** - each column of a foreign key to the parent - with the value of
+  the column it references in the parent record it was read under. A sample's `patient_id` is the
+  `patient_id` of the patient it sat in, so which patient a record belongs to is never left to a selector.
+  The [load checks](#load-checks) refuse a line for a parent key, `mapped` or `no_source`.
+- **Children nest**: a nested child can have nested children of its own, each read relative to its
+  parent's records and keyed from them, as deep as the target schema's foreign keys go.
+
+### `by_key`
+
+For a source that keeps a child in files of its own - a CSV of samples beside a CSV of patients - a
+by-key child is read on its own and attached to its parent through the target schema's foreign key:
+
+- **Which column points where is the target schema's `foreignKeys`**, never the extraction file's. The
+  child maps its key columns with lines of its own, like any other column, and each must be `mapped`: a
+  child without its key is attached to no record, so the load checks require a line for it even where the
+  target schema does not.
+- **It is attached under the parent record whose primary key its foreign key holds**, in file order: by the
+  file kind's order, then by the order its records sit in each data file. A key of several columns is
+  matched column by column through the foreign key's pairs, whatever order either side lists them in.
+- **The parent's key must name one record.** The load checks refuse a by-key child whose parent:
+  - repeats `accumulate`, where one key names a copy in every data file;
+  - has no primary key;
+  - is a child table itself - a by-key child joins a top-level table, whose `repeats: once` is what makes
+    its key name one record;
+  - is referenced by a foreign key on anything but its whole primary key, or by more than one.
+- **A child whose key matches no parent record is a record error of its own**, naming its data file and
+  the key it holds - `pet.person_id`, `'P9' matches no person record`, or `is empty, so it matches no person
+  record` - and, for a key of several columns, each of them: `key day '2024-05-02', ward 'A' matches no stay
+  record`. The other records are unaffected. A data file of the child's that does not parse is one error,
+  as a top-level table's is.
+- **A child attached under a record goes with it.** A parent that fails, or whose key `once` refuses as
+  read twice, takes its by-key children with it, without an error of their own.
+- **It may have nested children**, read under each of its records from its own data files.
+
+### Either way
+
 - **A child record's failure is its top-level record's.** A value that does not decode anywhere under a
-  top-level record fails that record whole, with everything read under it: no half-read patient is ever
-  returned. The error names the column with its table, `tissue_sample.cut_time`
-  ([What an extraction returns](#what-an-extraction-returns)).
+  top-level record - in a nested child or an attached by-key one - fails that record whole, with everything
+  under it: no half-read patient is ever returned. The error names the column with its table,
+  `tissue_sample.cut_time`, and a by-key child's adds its data file, which the parent's error does not name:
+  `'old' is not an integer (in pets/1.xml)` ([What an extraction returns](#what-an-extraction-returns)).
+- **A child table is refused** when the file does not map its parent table (or that table is not read
+  itself), and when the target schema gives it foreign keys to more than one other table: a record has one
+  parent.
 
-A child table is refused when the file does not map its parent table (or that table is not read itself),
-and when the target schema gives it foreign keys to more than one other table: a record is read under
-one parent.
+### What an extraction file does not do
+
+**Records are linked by a declared key or not at all.** An extraction file has no way to tie one record to
+another by anything but a foreign key the target schema declares - no matching on a value's text, no
+lookup in a third file, no rule that picks the likeliest parent. Linking of that kind is the API's, in C#,
+behind its own tests: sequencing_api's `MmciPanelMatcher`, which links a run-sample to a library from the
+text of its parameters file or its run's experiment name and date, stays outside the format, and so does
+anything like it.
 
 ## Repeats
 
@@ -390,8 +465,8 @@ table's **primary key** in the target schema - `patient_id` for biobank-api's `p
   key, so its own error gives way to the one for the key.
 - **A record without a key is never a copy.** One whose key is empty, or does not decode, stands alone,
   and so does every record of a table without a primary key: there is nothing to group them on.
-- **Only a top-level table repeats.** A child record recurs with the record it is read under; a child table
-  that declares `repeats` is refused when the file loads.
+- **Only a top-level table repeats.** A child record belongs to its parent's, nested or by key; a child
+  table that declares `repeats` is refused when the file loads.
 
 The result's `Repeats` says how each top-level table repeats - `RepeatStrategy.Once` or
 `RepeatStrategy.Accumulate`, `Once` where the file declares nothing - so the API knows whether it has
@@ -443,17 +518,22 @@ First, the file's **shape**, against the extraction file's own JSON Schema,
 (JSON Schema 2020-12, embedded in the engine and checked with JsonSchema.Net). It is the same for every
 API, and a tool that writes extraction files can check its output against it. It holds:
 
-- **The shape**: `source`, `schema`, `inputs` and `tables` there and nothing else; at least one input and
-  one table; each input a non-empty `reader` and `files`, and `order` and `namespaces` (prefix to URI, none
-  empty) if given; each table a `record` with a `path` and an `input` if given, and `columns`. **No
-  property the format does not have**, at any level - a misspelt `null_value` would otherwise be dropped
-  without a word, and the line read without its hint.
+- **The shape**: `format_version`, `source`, `schema`, `files` and `tables` there and nothing else; at
+  least one file kind and one table; each file kind a non-empty `reader` and `name`, and `order` and
+  `namespaces` (prefix to URI, none empty) if given; each table a `record` with a `select`, and a `file`
+  and a `join` if given, and `columns`. **No property the format does not have**, at any level - a misspelt
+  `null_value` would otherwise be dropped without a word, and the line read without its hint. That holds
+  the format's former names too: `inputs`, a file kind's `files`, `record.input` and `record.path` each
+  fail as a property the format does not have.
+- **`format_version`**: `1` ([The format version](#the-format-version)). A file of another version stops
+  before this check.
 - **`source`**: lowercase letters and digits, in words joined by single hyphens -
   `^[a-z0-9]+(-[a-z0-9]+)*$`.
 - **`schema`**: of the form `name@version` - `^[^@\s]+@[1-9][0-9]*$`.
 - **`decision`**: `mapped` or `no_source`. A `mapped` line needs a `select`; a `no_source` line takes no
   `select`, `null_values` or `match`.
 - **`repeats`**: `once` or `accumulate`.
+- **`join`**: `nested` or `by_key`.
 - **`null_values`**: a list of distinct values, each non-empty and without surrounding whitespace -
   values are trimmed before they are compared, so `" - "` could never be matched.
 
@@ -468,11 +548,12 @@ Then what the file **says**, against the API's target schema, together with what
 | Version | `schema` names any target schema but the API's own `name@version` - another version or another name. |
 | Tables and columns | A table the target schema does not have, or a column its table does not have. |
 | Required columns | A column the target schema marks `required` has no line, or a `no_source` one, in a table the file maps. A table the file does not map is not checked. |
-| Parent keys | A child table's parent key - a column of its foreign key to its parent, such as a sample's `patient_id` - has a line of any kind. The engine fills it from the parent record ([Child tables and parent keys](#child-tables-and-parent-keys)). |
+| Parent keys | A nested child's parent key - a column of its foreign key to its parent, such as a sample's `patient_id` - has a line of any kind: the engine fills it from the parent record. A by-key child's has no `mapped` line: it is the key the child is joined on ([Child tables and joins](#child-tables-and-joins)). |
 | Hints that fit | A `null_values` entry the line would otherwise read as a value of its column, through its `match` and the column's type: `false` on a `boolean`, `0` on an `integer`, `2020-01-01` on a `date`, `Male` on a `string` whose categories list `male`. A placeholder must be something the column cannot hold, or it would empty a real value. A plain `string` or a `list` holds any text, so its null values are left to the reviewer. |
-| Child tables | A child table whose `record` names an input, or that declares `repeats` (it recurs with its parent); whose parent table the file does not map, or does not read; or with foreign keys to more than one other table. |
-| Reader | A `reader` or `order` the engine does not have; a `files` glob it cannot use; a namespace XML reserves (the `xml` and `xmlns` prefixes, and their namespaces); a top-level table whose `record` names no input or one the file does not declare. |
-| Selectors and patterns | A `select` or `record.path` that does not compile as an XPath, or uses a prefix its input does not declare; a `match` that is not a regular expression. |
+| Joins | A child table without a `join`, or a top-level table with one. A `nested` child whose `record` names a `file`. A `by_key` child whose `record` names no `file`; whose parent repeats `accumulate`, has no primary key or is a child table itself; or whose foreign key to its parent references anything but the parent's whole primary key, or is one of several. |
+| Child tables | A child table that declares `repeats` (its records belong to its parent's); whose parent table the file does not map, or does not read; or with foreign keys to more than one other table. |
+| Reader | A `reader` or `order` the engine does not have; a `name` glob it cannot use; a namespace XML reserves (the `xml` and `xmlns` prefixes, and their namespaces); a top-level table whose `record` names no `file`, or a file kind `files` does not declare. |
+| Selectors and patterns | A `select` or `record.select` that does not compile as an XPath, or uses a prefix its file kind does not declare; a `match` that is not a regular expression. |
 
 Each has its code in [What an extraction returns](#what-an-extraction-returns).
 
@@ -480,16 +561,16 @@ Each has its code in [What an extraction returns](#what-an-extraction-returns).
 
 The `xml` reader reads each data file as one XML document:
 
-- **A record is each element the table's `record.path` matches**, an XPath 1.0: over the whole document
-  for a top-level table (`/bbm:patient`), and with each parent record as the context for a child table
-  (`bbm:LTS/bbm:tissue`, `.//bbm:diagnosisMaterial`). A file can hold any number of records, including
+- **A record is each element the table's `record.select` matches**, an XPath 1.0: over the whole document
+  for a top-level table (`/bbm:patient`) or a `by_key` child, and with each parent record as the context for
+  a `nested` child (`bbm:LTS/bbm:tissue`, `.//bbm:diagnosisMaterial`). A file can hold any number of records, including
   none, and a parent record any number of children.
 - **A value is what the line's `select` matches**, an XPath relative to the record: an attribute
   (`@id`), a child element (`bbm:materialType`), a deeper path (`bbm:AccessionNumbers/bbm:Number`) or
   anything else XPath 1.0 selects. An element's value is its text.
 - **Several matching nodes fill a `list` column with all of them, and any other column with the first.**
   No match leaves the column empty.
-- Prefixes resolve against the input's `namespaces`.
+- Prefixes resolve against the file kind's `namespaces`.
 
 A data file that is not well-formed XML fails as a whole: it is one [record error](#what-an-extraction-returns)
 naming the file, with the parser's message as the reason, and the other files are read on.
@@ -531,13 +612,15 @@ failure names the data file, the column and why: `'M' is not one of male, female
 
 - **`Records`** - the top-level records that decoded, as trees: each `ExtractedRecord` has its `Table`,
   its `DataFile` (relative to the data directory), `Values` holding every column of the table by name,
-  and its `Children` - the records of its child tables, table by table in the order the extraction file
-  lists them, each table's in the order they were read. A column the file has no line for, or a
-  `no_source` one, is null - or an empty list; a child's parent keys hold its parent's values. Typed
+  and its `Children` - the records of its child tables, nested or by key alike, table by table in the
+  order the extraction file lists them, each table's in the order they were read. A column the file has no
+  line for, or a `no_source` one, is null - or an empty list; a child's parent keys hold its parent's
+  values. A by-key child's `DataFile` is its own. Typed
   getters (`GetString`, `GetInteger`, `GetNumber`, `GetBoolean`, `GetDate`, `GetDateTime`, `GetList`) read a value
   back.
-- **`Errors`** - one `RecordError` per top-level record that failed, and one per key a `once` table read
-  more than once ([Repeats](#repeats)): the `DataFile`, the `Column` whose value failed, and the `Reason`.
+- **`Errors`** - one `RecordError` per top-level record that failed, one per key a `once` table read
+  more than once ([Repeats](#repeats)), and one per by-key child that matched no parent record
+  ([`by_key`](#by_key)): the `DataFile`, the `Column` whose value failed, and the `Reason`.
   A child record's column is named with its table (`tissue_sample.cut_time`), the top-level record's
   without (`sex`). `Column` is null when the failure is not one column's - a file that is not XML, or
   several columns failing at once, whose reason then names each (`sex: ...; tissue_sample.cut_time: ...`).
@@ -557,19 +640,20 @@ reader treats as a failed ingest (a missing export directory, no exports in it):
 | `ExtractionFile.Missing` | The file port's stand-in: no file at the configured path. |
 | `ExtractionFile.Unreadable` | The file port's stand-in: the file is there but cannot be read. |
 | `ExtractionFile.InvalidJson` | Text that is not JSON, or an object that repeats a property. |
-| `ExtractionFile.Invalid` | Anything that does not fit [the JSON Schema](#the-json-schema), reported as `<path> does not fit the extraction file's JSON Schema: <reason>`; a `files` glob the engine cannot use; a namespace XML reserves; a top-level table's `record` naming no input, or one the file does not declare; a child table's `record` naming an input at all, or a child table declaring `repeats`; or a child table whose parent table the file does not map, or that is not read itself. |
+| `ExtractionFile.FormatVersion` | A `format_version` other than `1`. |
+| `ExtractionFile.Invalid` | Anything that does not fit [the JSON Schema](#the-json-schema), reported as `<path> does not fit the extraction file's JSON Schema: <reason>`; a `name` glob the engine cannot use; a namespace XML reserves; a top-level table's or a by-key child's `record` naming no `file`, or one `files` does not declare; a child table without a `join`, or a top-level table with one; a nested child's `record` naming a `file`; a by-key child whose parent repeats `accumulate` or has no primary key; a child table declaring `repeats`; or a child table whose parent table the file does not map, or that is not read itself. |
 | `ExtractionFile.SchemaVersion` | A `schema` other than the API's own `name@version`. |
 | `ExtractionFile.UnknownTable`, `ExtractionFile.UnknownColumn` | A table or column the target schema does not have. |
-| `ExtractionFile.RequiredColumnNotMapped` | A required column without a `mapped` line. |
-| `ExtractionFile.EngineFilledColumn` | A line for a parent key the engine fills. |
+| `ExtractionFile.RequiredColumnNotMapped` | A required column, or a by-key child's key, without a `mapped` line. |
+| `ExtractionFile.EngineFilledColumn` | A line for a nested child's parent key, which the engine fills. |
 | `ExtractionFile.HintDoesNotFit` | A null value the line would otherwise read as a value of its column. |
-| `ExtractionFile.Unsupported` | A reader or order the engine does not have, or a table with foreign keys to more than one other table. |
-| `ExtractionFile.InvalidSelector` | An XPath that does not compile, or uses a prefix its input does not declare. |
+| `ExtractionFile.Unsupported` | A reader or order the engine does not have; a table with foreign keys to more than one other table; a by-key child joining a child table, or joined on anything but its parent's whole primary key, or through more than one foreign key. |
+| `ExtractionFile.InvalidSelector` | An XPath that does not compile, or uses a prefix its file kind does not declare. |
 | `ExtractionFile.InvalidMatch` | A `match` that is not a regular expression. |
-| `Extraction.InputDirectoryMissing` | An input's directory - the data directory, or the directory part of its `files` - does not exist. |
-| `Extraction.NoDataFiles` | No data file matches an input's `files`. |
+| `Extraction.DirectoryMissing` | A file kind's directory - the data directory, or the directory part of its `name` - does not exist. |
+| `Extraction.NoDataFiles` | No data file matches a file kind's `name`. |
 
-Every input's data files are found before any is read, so a missing directory never leaves a run half
+Every file kind's data files are found before any is read, so a missing directory never leaves a run half
 done.
 
 ## Running the engine in biobank_api
@@ -580,7 +664,7 @@ biobank_api reads its exports through one `IPatientExportSource`, the engine-bac
 | Setting | Meaning |
 |---------|---------|
 | `BIOBANK_EXTRACTION_FILE` | The path of the extraction file the engine runs. Required: without it, or with it blank, the host stops at startup, so a misconfigured deployment never runs an ingest. |
-| `BIOBANK_DATA_PATH` | The data directory holding the exports, against which the extraction file's `files` globs resolve. |
+| `BIOBANK_DATA_PATH` | The data directory holding the exports, against which the extraction file's `name` globs resolve. |
 
 ```bash
 BIOBANK_EXTRACTION_FILE=extraction-files/mmci.json \
@@ -624,7 +708,7 @@ list** - what that file left undone. The gap list is Tool 1's to-do list, as the
 
 | Kind | Holds | Known |
 |------|-------|-------|
-| `undecided` | Every target schema column the extraction file has no line for - neither `mapped` nor `no_source` - in the target schema's order, minus the columns the engine fills itself: a child table's key to its parent (`tissue_sample.patient_id`). | When the extraction file loads. |
+| `undecided` | Every target schema column the extraction file has no line for - neither `mapped` nor `no_source` - in the target schema's order, minus a child table's key to its parent (`tissue_sample.patient_id`): the engine fills a nested child's, and a by-key child's must be mapped for the file to load. | When the extraction file loads. |
 | `found_nothing` | Each `mapped` line whose column got no value in any record of its table, as `{column, records, empty}`: how many records the table read, and how many left the column empty. | When the extraction ends. |
 
 - **Columns are named `table.column`** (`tissue_sample.material_type`), since the list spans tables.
@@ -635,8 +719,8 @@ list** - what that file left undone. The gap list is Tool 1's to-do list, as the
 - **A table that read no records lists nothing** in `found_nothing`: an empty table says nothing about
   its columns.
 - **A child table counts every record read under any of its parents** - a sample under every patient -
-  including those under a parent that failed. One patient's sample with a value is enough to keep the
-  column off the list.
+  including those under a parent that failed; a by-key child counts every record it read, attached or not.
+  One patient's sample with a value is enough to keep the column off the list.
 - **Both lists follow the target schema's order**, table by table and column by column, whatever order
   the extraction file maps them in.
 - **`no_source` is not a gap.** It is the decision that the source has no such value, so its column is in
@@ -703,9 +787,10 @@ query, served wherever the API is, and it carries no patient data.
 
 MMCI's extraction file is [`extraction-files/mmci.json`](../extraction-files/mmci.json), in the top-level
 folder for extraction files. It is written by hand, standing in for the LLM and approval tools until they
-exist, and reviewed through pull requests. It has one input, `exports` - every `*.xml` file in the export
-directory, by file name, in the `http://www.bbmri.cz/schemas/biobank/data` namespace as `bbm` - and lines
-for the `patient` table and the four tables read under it. The `patient` table:
+exist, and reviewed through pull requests. It is in format version 1, and has one file kind, `exports` - every
+`*.xml` file in the export directory, by file name, in the `http://www.bbmri.cz/schemas/biobank/data`
+namespace as `bbm` - and lines for the `patient` table and the four tables read under it. The `patient`
+table:
 
 | Column | Line |
 |--------|------|
@@ -713,9 +798,9 @@ for the `patient` table and the four tables read under it. The `patient` table:
 | `birth_month` | The `month` attribute, an `xs:gMonth` written `--MM`. `match` `^(?:--)?([+-]?[0-9]+)$` drops the leading `--` and keeps the number after it - as the XML reader did, a bare `7` included - leaving the range (1-12) to the domain. |
 | `accession_numbers` | Each `<Number>` in the `<AccessionNumbers>` directly under `<patient>`. |
 
-The child tables, each read relative to its `<patient>`:
+The child tables, each joined `nested` and read relative to its `<patient>`:
 
-| Table | `record.path` | Lines |
+| Table | `record.select` | Lines |
 |-------|---------------|-------|
 | `tissue_sample` | `bbm:LTS/bbm:tissue` | The `sampleId`, `number` (`event_number`), `year` (`collection_year`), `biopsy` and `predictive_number` attributes; the `materialType`, `samplesNo`, `availableSamplesNo`, `diagnosis`, `pTNM`, `morphology`, `cutTime`, `freezeTime` and `retrieved` elements; each `<Number>` in its own `<AccessionNumbers>`. |
 | `serum_sample` | `bbm:LTS/bbm:serum` | The same attributes, the same counts and accession numbers, and `materialType`, `diagnosis`, `takingDate` and `retrieved`. |
@@ -727,8 +812,9 @@ The child tables, each read relative to its `<patient>`:
   ([Repeats](#repeats)).
 - **`biopsy` and `predictive_number` carry `"null_values": ["-"]`**: MMCI writes `-` for "no biopsy" and
   "no predictive number", which the XML reader read as empty.
-- **No child table has a line for `patient_id`**: the engine fills it from the patient
-  ([Child tables and parent keys](#child-tables-and-parent-keys)).
+- **Every child table declares `"join": "nested"`**, and none has a line for `patient_id`: the engine
+  fills it from the patient ([Child tables and joins](#child-tables-and-joins)). MMCI's exports hold each
+  patient's samples inside the patient's element, so nothing needs `by_key`.
 - Every other value is kept as MMCI writes it - material codes, ICD-10 diagnoses without a dot, pTNM as
   the pathologist wrote it - and `retrieved` is one of the target schema's categories in any case.
 
