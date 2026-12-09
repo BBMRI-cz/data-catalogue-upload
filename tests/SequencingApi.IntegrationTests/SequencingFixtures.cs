@@ -71,7 +71,7 @@ internal static class SequencingFixtures
         Analysis.Create(
             "NextGENe",
             referenceGenome: "GRCh37",
-            fileRoles: [FileRole.Bam, FileRole.BamIndex, FileRole.VcfFiltered, FileRole.Bam],
+            fileNames: ["p0001.bam", "p0001.bam.bai", "p0001_Filtered.vcf", "p0001_realigned.bam"],
             quality: QualityMetrics.Create(medianReadDepth: 640.32, observedReadLength: 151).Value).Value;
 
     /// <summary>A MiSeq run: one lane, a cluster count, a Q30.</summary>

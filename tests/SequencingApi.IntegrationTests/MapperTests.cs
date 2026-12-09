@@ -53,6 +53,7 @@ public sealed class MapperTests
         Assert.Equal((SequencingFixtures.MiSeqRunId, "p0001"), (analysis.RunId, analysis.PseudonymizedPredictiveNumber));
         Assert.Equal("NextGENe", analysis.PipelineName);
         Assert.Equal("GRCh37", analysis.ReferenceGenome);
+        Assert.Equal(["p0001.bam", "p0001.bam.bai", "p0001_Filtered.vcf", "p0001_realigned.bam"], analysis.FileNames);
         Assert.Equal(["bam", "bam_index", "vcf_filtered"], analysis.FileRoles);   // stored as served
 
         var quality = analysis.Quality!;

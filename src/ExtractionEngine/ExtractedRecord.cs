@@ -9,7 +9,7 @@ namespace ExtractionEngine;
 /// extraction file maps it: a column it has no line for, or a <c>no_source</c> one, is null - or, for a
 /// list, empty. A child record's parent keys hold the values of the parent record it was read under.
 /// Each value is held as its column's type decodes it: a <see cref="string"/>, an
-/// <see cref="int"/>, a <see cref="bool"/>, a <see cref="DateOnly"/>, a <see cref="DateTime"/> or a list of
+/// <see cref="int"/>, a <see cref="double"/>, a <see cref="bool"/>, a <see cref="DateOnly"/>, a <see cref="DateTime"/> or a list of
 /// strings. The typed getters read it back; asking for a column the table does not have, or as a type it
 /// is not, is a programming error and throws.
 /// </remarks>
@@ -45,6 +45,8 @@ public sealed class ExtractedRecord
     public string? GetString(string column) => (string?)Value(column);
 
     public int? GetInteger(string column) => (int?)Value(column);
+
+    public double? GetNumber(string column) => (double?)Value(column);
 
     public bool? GetBoolean(string column) => (bool?)Value(column);
 

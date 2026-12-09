@@ -30,6 +30,10 @@ namespace SequencingApi.Infrastructure.Persistence.Migrations
                     b.Property<string>("PseudonymizedPredictiveNumber")
                         .HasColumnType("text");
 
+                    b.Property<string>("FileNames")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("FileRoles")
                         .IsRequired()
                         .HasColumnType("text");

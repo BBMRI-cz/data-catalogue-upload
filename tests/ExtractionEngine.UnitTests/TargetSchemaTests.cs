@@ -60,6 +60,7 @@ public sealed class TargetSchemaTests
     [Theory]
     [InlineData("""{ "name": "c", "type": "string" }""", FieldType.String)]
     [InlineData("""{ "name": "c", "type": "integer" }""", FieldType.Integer)]
+    [InlineData("""{ "name": "c", "type": "number" }""", FieldType.Number)]
     [InlineData("""{ "name": "c", "type": "boolean" }""", FieldType.Boolean)]
     [InlineData("""{ "name": "c", "type": "date" }""", FieldType.Date)]
     [InlineData("""{ "name": "c", "type": "datetime" }""", FieldType.DateTime)]
@@ -158,7 +159,7 @@ public sealed class TargetSchemaTests
     }
 
     [Theory]
-    [InlineData("""{ "name": "c", "type": "number" }""", "number")]
+    [InlineData("""{ "name": "c", "type": "year" }""", "year")]
     [InlineData("""{ "name": "c", "type": "any" }""", "any")]
     [InlineData("""{ "name": "c", "type": "time" }""", "time")]
     [InlineData("""{ "name": "c", "type": "object" }""", "object")]
@@ -399,7 +400,7 @@ public sealed class TargetSchemaTests
         var json = Tables("""
             "person": {
               "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
-              "fields": [ { "name": "person_id", "type": "number" } ],
+              "fields": [ { "name": "person_id", "type": "time" } ],
               "primaryKey": "person_id"
             }
             """);
@@ -414,7 +415,7 @@ public sealed class TargetSchemaTests
     public void ReportsEveryLoadErrorNotOnlyTheFirst()
     {
         var result = TargetSchema.Parse(OneTable(
-            """{ "name": "a", "type": "number" }""",
+            """{ "name": "a", "type": "time" }""",
             """{ "name": "b", "type": "string" }""",
             """{ "name": "c", "type": "object" }"""));
 

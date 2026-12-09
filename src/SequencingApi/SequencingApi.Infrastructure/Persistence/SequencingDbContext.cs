@@ -49,7 +49,7 @@ public sealed class SequencingDbContext : DbContext
         });
 
         // List<string> stored as a JSON text column (portable across PostgreSQL and SQLite), as
-        // patient.AccessionNumbers is. Only for scalar lists: the genes and the file roles.
+        // patient.AccessionNumbers is. Only for scalar lists: the genes, and the file names and roles.
         var jsonConverter = new ValueConverter<List<string>, string>(
             value => JsonSerializer.Serialize(value, (JsonSerializerOptions?)null),
             text => JsonSerializer.Deserialize<List<string>>(text, (JsonSerializerOptions?)null) ?? new List<string>());
@@ -97,6 +97,7 @@ public sealed class SequencingDbContext : DbContext
 
             // Keyed on the owner's key: that is what makes it one-to-one rather than one-to-many.
             builder.HasKey(analysis => new { analysis.RunId, analysis.PseudonymizedPredictiveNumber });
+            builder.Property(analysis => analysis.FileNames).HasConversion(jsonConverter, jsonComparer);
             builder.Property(analysis => analysis.FileRoles).HasConversion(jsonConverter, jsonComparer);
 
             builder.HasOne(analysis => analysis.Quality)

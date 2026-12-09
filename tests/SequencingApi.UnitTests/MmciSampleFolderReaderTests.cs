@@ -6,8 +6,9 @@ using Xunit;
 namespace SequencingApi.UnitTests;
 
 /// <summary>
-/// Reading one sample folder's analysis: which files give it a role, and what the pipeline's own
-/// statistics header says about the reference it aligned against.
+/// Reading one sample folder's analysis: the names of the files it holds, and what the pipeline's own
+/// statistics header says about the reference it aligned against. Which name gives which role is the
+/// domain's rule (<c>DomainModelsTests</c>).
 /// </summary>
 /// <remarks>
 /// Builds a throwaway folder per test rather than leaning on the integration fixture, so a case can
@@ -17,7 +18,8 @@ public sealed class MmciSampleFolderReaderTests
 {
     /// <summary>
     /// Lay out a minimal <c>Samples/&lt;id&gt;/Analysis/</c> holding a statistics header plus one
-    /// artifact, and read it. <paramref name="extraFiles"/> are created empty in <c>Analysis/</c>.
+    /// artifact, and read it. <paramref name="extraFiles"/> are created in <c>Analysis/</c>, under any
+    /// folder their name gives.
     /// </summary>
     private static Analysis? ReadAnalysis(string statInfo, params string[] extraFiles)
     {
@@ -32,7 +34,9 @@ public sealed class MmciSampleFolderReaderTests
             File.WriteAllText(Path.Join(analysis, "p0001.bam"), "not really a bam");
             foreach (var name in extraFiles)
             {
-                File.WriteAllText(Path.Join(analysis, name), "settings or report body");
+                var path = Path.Join(analysis, name);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, "settings or report body");
             }
 
             return MmciSampleFolderReader.ReadAnalysis(sample);
@@ -97,31 +101,24 @@ public sealed class MmciSampleFolderReaderTests
         Assert.Null(analysis!.ReferenceGenome);
     }
 
-    [Theory]
-    [InlineData("p0001_Mutation_Report1.txt", FileRole.VariantReport)]
-    [InlineData("p0001_Coverage_Curve_Report1.txt", FileRole.CoverageReport)]
-    public void TheTabularReportsAreRecordedAsRoles(string fileName, FileRole expected)
+    [Fact]
+    public void TheFileNamesAreRelativeToTheAnalysisFolderInPathOrder()
     {
-        var analysis = ReadAnalysis(StatInfoFor(@"C:\NextGENe\hg19.fasta"), fileName);
+        var analysis = ReadAnalysis(
+            StatInfoFor(@"C:\NextGENe\hg19.fasta"),
+            "Reports/p0001_Mutation_Report1.vcf",
+            "Reports/p0001_Mutation_Report1_settings.txt",
+            "bamconversion.log");
 
-        Assert.Contains(expected, analysis!.FileRoles);
-    }
-
-    [Theory]
-    [InlineData("p0001_Mutation_Report1_settings.txt")]
-    [InlineData("p0001_Mutation_Report1_Filtered_settings.txt")]
-    [InlineData("p0001_Coverage_Curve_Report1_Settings.txt")]
-    [InlineData("p0001_Mutation_Report1_Statistics.txt")]
-    [InlineData("p0001_Coverage_Curve_Report1_Statistics.txt")]
-    [InlineData("bamconversion.log")]
-    public void TheFilesBesideAReportAreNotThemselvesReports(string fileName)
-    {
-        // The pipeline writes a `_settings` dump naming its .ini template next to every report, and a
-        // `_Statistics` summary whose numbers are stored as quality metrics instead. Matching on the
-        // report's name alone swept both up: 9222 rows, a fifth of the file table. Only the BAM every
-        // case lays out gives a role.
-        var analysis = ReadAnalysis(StatInfoFor(@"C:\NextGENe\hg19.fasta"), fileName);
-
-        Assert.Equal([FileRole.Bam], analysis!.FileRoles);
+        Assert.Equal(
+            [
+                "Reports/p0001_Mutation_Report1.vcf",
+                "Reports/p0001_Mutation_Report1_settings.txt",
+                "bamconversion.log",
+                "p0001.bam",
+                "p0001_StatInfo.txt",
+            ],
+            analysis!.FileNames);
+        Assert.Equal([FileRole.Vcf, FileRole.Bam], analysis.FileRoles);
     }
 }

@@ -31,6 +31,7 @@ public sealed class ExtractorTests
                 { "name": "nickname", "type": "string" },
                 { "name": "sex", "type": "string", "categories": ["male", "female"] },
                 { "name": "age", "type": "integer" },
+                { "name": "score", "type": "number" },
                 { "name": "active", "type": "boolean" },
                 { "name": "born", "type": "date" },
                 { "name": "seen", "type": "datetime" },
@@ -223,6 +224,40 @@ public sealed class ExtractorTests
     }
 
     [Theory]
+    [InlineData("3.5", 3.5)]
+    [InlineData("-0.25", -0.25)]
+    [InlineData("+42", 42)]
+    [InlineData(".5", 0.5)]
+    [InlineData("99999999999", 99999999999)]
+    [InlineData(" 640.32 ", 640.32)]
+    public void DecodesANumberWithADecimalPoint(string text, double expected)
+    {
+        using var data = new DataDirectory().With("a.xml", People($"""<person id="P1" score="{text}"/>"""));
+
+        var record = Single(data, Lines(("score", """{ "decision": "mapped", "select": "@score" }""")));
+
+        Assert.Equal(expected, record.GetNumber("score"));
+    }
+
+    [Theory]
+    [InlineData("3,5")]
+    [InlineData("1,000.5")]
+    [InlineData("1 000")]
+    [InlineData("1e3")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("ninety")]
+    public void AValueThatIsNotANumberFailsItsRecord(string text)
+    {
+        using var data = new DataDirectory().With("a.xml", People($"""<person id="P1" score="{text}"/>"""));
+
+        var result = Extract(data, Lines(("score", """{ "decision": "mapped", "select": "@score" }""")));
+
+        Assert.Empty(result.Records);
+        Assert.Equal(new RecordError("a.xml", "score", $"'{text}' is not a number"), Assert.Single(result.Errors));
+    }
+
+    [Theory]
     [InlineData("true", true)]
     [InlineData("TRUE", true)]
     [InlineData("false", false)]
@@ -364,8 +399,9 @@ public sealed class ExtractorTests
         Assert.Empty(record.GetList("aliases"));
         Assert.Null(record.GetString("sex"));
         Assert.Null(record.GetInteger("age"));
+        Assert.Null(record.GetNumber("score"));
         Assert.Equal(
-            ["person_id", "nickname", "sex", "age", "active", "born", "seen", "aliases"],
+            ["person_id", "nickname", "sex", "age", "score", "active", "born", "seen", "aliases"],
             record.Values.Keys);
     }
 

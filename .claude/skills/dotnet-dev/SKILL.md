@@ -39,7 +39,7 @@ Per service, dependencies only point inward: `Web|Host -> Infrastructure -> Appl
 |-------|--------------------|----------|-----------------|
 | Domain | `<Service>.Domain/` | Aggregates, value objects, invariants, domain services (uploader `FingerprintSyncPlanner`) | Application, Infrastructure, EF Core, `HttpClient`, `XmlReader` |
 | Application | `<Service>.Application/` | Mediator commands/queries + handlers (`Features/`), ports (`Abstractions/`), DTOs, hand-written mappers (`Mapping/`), `Behaviors/` | concrete infrastructure types |
-| Infrastructure | `<Service>.Infrastructure/` | EF Core `DbContext` + repositories (`Persistence/`), biobank's engine-backed export source (`Extraction/`), uploader typed `HttpClient` gateways (`Http/`), `Configuration/` options | - |
+| Infrastructure | `<Service>.Infrastructure/` | EF Core `DbContext` + repositories (`Persistence/`), biobank's engine-backed export source and each source API's target schema (`Extraction/`), uploader typed `HttpClient` gateways (`Http/`), `Configuration/` options | - |
 
 The host (`Web/Program.cs`, `Host/Program.cs`) is the **composition root** - the only place that wires
 concrete infrastructure to the application via `AddApplication()` / `AddInfrastructure()` DI extensions.
@@ -88,7 +88,10 @@ implementation in its own folder under `Infrastructure/DataSource/<Facility>/`, 
 facility name - `DataSource/Mmci/MmciSequencingDataSource.cs`, `MmciSampleSheetReader.cs`, `MmciSourceValues.cs`.
 The port and its DTOs stay in `Application/Abstractions/DataSource/`. All of a facility's quirks (text
 encoding, decimal commas, folder-layout rules, id mapping) live in its folder and nowhere else - that
-boundary is what keeps the domain biobank-agnostic. Parsers take **string content, not a path**, so they
+boundary is what keeps the domain biobank-agnostic. The one deliberate exception is a value the API computes
+from what a source reads: a library's id from its name and window, an analysis's file roles from its file
+names. Those rules sit in the aggregate's `Create`, so an extraction file states only what the source holds
+(#159). Parsers take **string content, not a path**, so they
 unit-test without touching disk; only the top-level source and the folder reader do I/O.
 
 **Ports are interfaces** in `<Service>.Application/Abstractions`, implemented in `<Service>.Infrastructure`.
@@ -144,7 +147,7 @@ the owner's key is what enforces one-to-one, and it makes absence an absent row 
 group that needs a marker to distinguish "not recorded" from "recorded, every field unknown". An **ordered**
 child collection gets rows with an explicit `Position` column (biobank_api's `extraction_undecided_column`),
 never a JSON blob - order that lives in a serialized string is order a query cannot restore. JSON columns are
-reserved for **scalar** lists (`patient.AccessionNumbers`, `library.Genes`, `analysis.FileRoles`), stored via a `ValueConverter` + `ValueComparer` pair. The one
+reserved for **scalar** lists (`patient.AccessionNumbers`, `library.Genes`, `analysis.FileNames` and `analysis.FileRoles`), stored via a `ValueConverter` + `ValueComparer` pair. The one
 structured exceptions are a run log's error list (`ingest_run.Errors`): written once at the end of an ingest and
 only ever read back whole, so it is a plain text column the repository serializes, not a child table - and an
 unmapped value's context (`unmapped_value.Context`), serialized the same way because it is part of the row's

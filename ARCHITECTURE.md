@@ -119,7 +119,7 @@ exception holds because the engine is shaped so it cannot couple the services:
 - **No domain.** It knows tables, columns, types and keys, never patients, samples or runs. Each API
   turns the engine's records into its own aggregates through its own `Create(...)` factories.
 - **Referenced only from an API's Infrastructure**, behind that API's own ports - for biobank_api,
-  `BiobankApi.Infrastructure`. No Domain, Application or host project references it: the host gets it
+  `BiobankApi.Infrastructure`, and for sequencing_api, `SequencingApi.Infrastructure`. No Domain, Application or host project references it: the host gets it
   only transitively, to run it, and its code reaches the engine only through those ports.
 - **ErrorOr and JsonSchema.Net are its only dependencies** - JsonSchema.Net, with the JsonPointer.Net it
   brings, to check an extraction file against its JSON Schema; no EF Core, ASP.NET, Mediator or service.
@@ -129,12 +129,19 @@ flowchart LR
     subgraph biobank [biobank_api]
         BWeb["Web"] --> BInfra["Infrastructure"] --> BApp["Application"] --> BDom["Domain"]
     end
+    subgraph sequencing [sequencing_api]
+        SWeb["Web"] --> SInfra["Infrastructure"] --> SApp["Application"] --> SDom["Domain"]
+    end
     Engine["ExtractionEngine (no domain)"]
     BInfra --> Engine
+    SInfra --> Engine
 ```
 
 The engine parses the *target schema* each API publishes - its tables and columns in Frictionless Table
-Schema v2 - and biobank_api serves its own at `GET /admin/extraction/schema`. Its one entry point,
+Schema v2 - and each API serves its own at `GET /admin/extraction/schema`: `biobank-api` and
+`sequencing-api`, both loaded through the engine at startup, so a schema that does not load stops the
+host. sequencing_api publishes its schema ahead of reading through the engine: its MMCI reader still
+fills its tables. The engine's one entry point,
 `Extractor.Extract`, runs an extraction file over a data directory and returns plain records. It is
 biobank_api's only reader: the engine-backed `ExtractionPatientSource` sits behind the
 `IPatientExportSource` port, runs the extraction file `BIOBANK_EXTRACTION_FILE` names (the host refuses to
@@ -158,7 +165,9 @@ foreign key:
 - `SequencingRunAggregate` owns one `RunSample` per sample folder, keyed within the run by its
   pseudonymized predictive number. A run-sample carries the text its library was matched from
   (`LibraryClue`), the matched `LibraryId`, and at most one `Analysis` (pipeline, reference genome,
-  the roles of its outputs, and at most one `QualityMetrics`).
+  the names of the files its folder holds, the roles of its outputs, and at most one
+  `QualityMetrics`). The analysis computes its roles from its file names, as a library computes its
+  own id from its name, so a source says only what it holds.
 - `LibraryAggregate` is one row of the libraries table - the preparation settings and the genes -
   keyed by its name and start date, and stored once however many run-samples use it.
 - `PredictiveMappingAggregate` is one entry of the pseudonymizer's mapping: pseudonym -> real
@@ -182,6 +191,12 @@ verbatim) to their run-samples, runs and libraries in one query, and `ISequencin
 `/summary`. The uploader asks with the biobank's real predictive number and gets
 `samples[] -> run_samples[]` back, one sample per pseudonymized predictive number. [`docs/mmci-ingestion-map.md`](docs/mmci-ingestion-map.md)
 maps every field to the file it comes from.
+
+The six tables are also the target schema an extraction file is written against, `sequencing-api`
+version 1, served at `GET /admin/extraction/schema`: every stored column but the four the API computes
+(`run_sample.library_id`, `library.library_id`, `predictive_mapping.normalized_predictive_number` and
+`analysis.file_roles`), with `run_sample`, `analysis` and `quality_metrics` each a child of the table
+above it through a foreign key. `ExtractionSchemaPinTests` holds the schema to the EF Core model.
 
 ## Sync flow
 

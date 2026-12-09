@@ -19,6 +19,7 @@ internal sealed class SchemaParser
     {
         ["string"] = FieldType.String,
         ["integer"] = FieldType.Integer,
+        ["number"] = FieldType.Number,
         ["boolean"] = FieldType.Boolean,
         ["date"] = FieldType.Date,
         ["datetime"] = FieldType.DateTime,

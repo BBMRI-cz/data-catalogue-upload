@@ -108,6 +108,14 @@ internal static class ValueDecoder
                     ? integer
                     : Fail($"'{text}' is not an integer");
 
+            // A decimal point and an optional sign, nothing else: no group separators, no exponent, and
+            // neither NaN nor infinity, so a source writing "3,5" fails rather than being misread.
+            case FieldType.Number:
+                return double.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number)
+                    && double.IsFinite(number)
+                    ? number
+                    : Fail($"'{text}' is not a number");
+
             case FieldType.Boolean:
                 return string.Equals(text, "true", StringComparison.OrdinalIgnoreCase) ? true
                     : string.Equals(text, "false", StringComparison.OrdinalIgnoreCase) ? false

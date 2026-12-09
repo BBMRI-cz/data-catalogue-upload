@@ -6,7 +6,8 @@ namespace SequencingApi.Infrastructure.DataSource.Mmci;
 
 /// <summary>
 /// Reads the analysis in one <c>Samples/&lt;pseudonymized predictive number&gt;/</c> folder: which
-/// pipeline ran, against which reference, which kinds of output it left, and its quality metrics.
+/// pipeline ran, against which reference, the names of the files it left, and its quality metrics.
+/// Which kinds of output those files are is the analysis's own rule, computed from the names.
 /// </summary>
 /// <remarks>
 /// Only MiSeq complete-runs carry an <c>Analysis/</c> — every other sample in the corpus is reads
@@ -32,31 +33,28 @@ internal static class MmciSampleFolderReader
             return null;
         }
 
-        // In path order, so the roles come out in the same order on every ingest; the analysis keeps
-        // each role once, in the order first seen.
-        var roles = EnumerateFiles(analysisPath, "*", recursive: true)
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .Select(path => RoleOf(Path.GetFileName(path)))
-            .OfType<FileRole>()
+        // Every file at any depth, named relative to the analysis folder with '/' between folders, in
+        // path order, so the names - and the roles the analysis computes from them - come out in the
+        // same order on every ingest.
+        var fileNames = EnumerateFiles(analysisPath, "*", recursive: true)
+            .Select(path => Path.GetRelativePath(analysisPath, path).Replace(Path.DirectorySeparatorChar, '/'))
+            .Order(StringComparer.Ordinal)
             .ToList();
 
         // A failed metrics parse costs the metrics, not the analysis: the alignment and variant files
         // are still real, and dropping them because one statistics line was malformed loses more.
         var quality = ReadQuality(analysisPath) is { IsError: false } parsed ? parsed.Value : null;
 
-        if (roles.Count == 0 && quality is null)
-        {
-            // An Analysis folder holding nothing this model recognises is not an analysis.
-            return null;
-        }
-
         var analysis = Analysis.Create(
             PipelineName,
             referenceGenome: ReferenceGenome(analysisPath),
-            fileRoles: roles,
+            fileNames: fileNames,
             quality: quality);
 
-        return analysis.IsError ? null : analysis.Value;
+        // An Analysis folder holding no file that gives a role, and no metrics, is not an analysis.
+        return analysis is { IsError: false, Value: { FileRoles.Count: > 0 } or { Quality: not null } }
+            ? analysis.Value
+            : null;
     }
 
     private static ErrorOr<QualityMetrics>? ReadQuality(string analysisPath)
@@ -123,59 +121,6 @@ internal static class MmciSampleFolderReader
         _ when build.Contains("hg38", StringComparison.OrdinalIgnoreCase) => "GRCh38",
         _ => null,
     };
-
-    /// <summary>
-    /// What an analysis output is, by filename. Anything unrecognised is skipped rather than stored as
-    /// <c>Other</c>: the folder is full of logs, settings and intermediate tables that are not
-    /// artifacts anyone would ask for, and recording them would claim formats nobody stored.
-    /// </summary>
-    private static FileRole? RoleOf(string fileName)
-    {
-        if (fileName.EndsWith(".bam", StringComparison.OrdinalIgnoreCase))
-        {
-            return FileRole.Bam;
-        }
-
-        if (fileName.EndsWith(".bam.bai", StringComparison.OrdinalIgnoreCase)
-            || fileName.EndsWith(".bai", StringComparison.OrdinalIgnoreCase))
-        {
-            return FileRole.BamIndex;
-        }
-
-        if (fileName.EndsWith(".vcf", StringComparison.OrdinalIgnoreCase))
-        {
-            return fileName.Contains("Filtered", StringComparison.OrdinalIgnoreCase)
-                ? FileRole.VcfFiltered
-                : FileRole.Vcf;
-        }
-
-        if (fileName.EndsWith("_SummaryReport.pdf", StringComparison.OrdinalIgnoreCase))
-        {
-            return FileRole.SummaryReport;
-        }
-
-        // The tabular reports, but never the `_Statistics` summaries beside them (those are metric
-        // sources, and their numbers are stored as quality metrics rather than as a role)
-        // and never the `_settings` dumps either — the pipeline writes one next to every report,
-        // naming the .ini template it used. Recording those as reports tripled the variant-report
-        // count and doubled the coverage-report count in the production corpus.
-        if (fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
-            && !fileName.Contains("_Statistics", StringComparison.OrdinalIgnoreCase)
-            && !fileName.Contains("_settings", StringComparison.OrdinalIgnoreCase))
-        {
-            if (fileName.Contains("Coverage_Curve", StringComparison.OrdinalIgnoreCase))
-            {
-                return FileRole.CoverageReport;
-            }
-
-            if (fileName.Contains("Mutation_Report", StringComparison.OrdinalIgnoreCase))
-            {
-                return FileRole.VariantReport;
-            }
-        }
-
-        return null;
-    }
 
     private static string? ReadFirst(string directory, string pattern) =>
         EnumerateFiles(directory, pattern).OrderBy(path => path, StringComparer.Ordinal).FirstOrDefault() is { } path

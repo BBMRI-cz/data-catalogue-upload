@@ -25,13 +25,13 @@ public sealed class BiobankExtractionSchemaTests
             {
               "name": "biobank-api",
               "version": 1,
-              "tables": { "patient": { "fields": [ { "name": "patient_id", "type": "number" } ] } }
+              "tables": { "patient": { "fields": [ { "name": "patient_id", "type": "time" } ] } }
             }
             """;
 
         var exception = Assert.Throws<InvalidOperationException>(() => BiobankExtractionSchema.Load(broken));
 
         Assert.Contains("tables.patient has no $schema", exception.Message, StringComparison.Ordinal);
-        Assert.Contains("has type 'number'", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("has type 'time'", exception.Message, StringComparison.Ordinal);
     }
 }

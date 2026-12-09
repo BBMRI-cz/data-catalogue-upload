@@ -1,0 +1,279 @@
+{
+  "name": "sequencing-api",
+  "version": 1,
+  "tables": {
+    "sequencing_run": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "The run's own identifier, which names its folder, such as 240104_M02340_0399_LCBRW.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "run_date",
+          "type": "date",
+          "description": "The date the run was performed."
+        },
+        {
+          "name": "platform",
+          "type": "string",
+          "description": "The sequencing platform the run used, such as Illumina."
+        },
+        {
+          "name": "instrument_id",
+          "type": "string",
+          "description": "The serial number of the instrument that performed the run, such as M02340."
+        },
+        {
+          "name": "flowcell_id",
+          "type": "string",
+          "description": "The barcode of the flowcell the run was loaded on, such as 000000000-LCBRW."
+        },
+        {
+          "name": "lane_count",
+          "type": "integer",
+          "description": "How many lanes the run's flowcell has."
+        },
+        {
+          "name": "source_class",
+          "type": "string",
+          "description": "How the source files the run within its own tree, such as complete-runs or NextSeq."
+        },
+        {
+          "name": "experiment_name",
+          "type": "string",
+          "description": "The experiment name the operator entered for the run."
+        },
+        {
+          "name": "percentage_q30",
+          "type": "number",
+          "description": "The share of the run's bases called at quality 30 or above, from 0 to 100."
+        },
+        {
+          "name": "cluster_count_passing_filter",
+          "type": "integer",
+          "description": "How many clusters passed the instrument's chastity filter, as a count."
+        },
+        {
+          "name": "percentage_clusters_passing_filter",
+          "type": "number",
+          "description": "The share of clusters that passed the instrument's chastity filter, from 0 to 100."
+        },
+        {
+          "name": "cluster_density",
+          "type": "number",
+          "description": "The density of clusters on the flowcell, in thousands per square millimetre."
+        },
+        {
+          "name": "estimated_yield",
+          "type": "number",
+          "description": "The bases the run was estimated to yield, in gigabases."
+        },
+        {
+          "name": "completion_status",
+          "type": "string",
+          "description": "How the instrument's control software says the run ended, such as CompletedAsPlanned."
+        },
+        {
+          "name": "error_description",
+          "type": "string",
+          "description": "The error the instrument's control software reported for the run, empty when it reported none."
+        }
+      ],
+      "primaryKey": ["run_id"]
+    },
+    "run_sample": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "The run the sample was sequenced in, filled from the run record it was read under.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "pseudonymized_predictive_number",
+          "type": "string",
+          "description": "The pseudonym standing in for the sample's predictive number, which names the sample's folder in the run.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "library_clue",
+          "type": "string",
+          "description": "Whatever the source wrote about the library the sample was prepared with, kept whole for the API's library matcher to search."
+        }
+      ],
+      "primaryKey": ["run_id", "pseudonymized_predictive_number"],
+      "foreignKeys": [
+        { "fields": ["run_id"], "reference": { "resource": "sequencing_run", "fields": ["run_id"] } }
+      ]
+    },
+    "analysis": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "The run of the run-sample the analysis belongs to, filled from the record it was read under.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "pseudonymized_predictive_number",
+          "type": "string",
+          "description": "The pseudonym of the run-sample the analysis belongs to, filled from the record it was read under.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "pipeline_name",
+          "type": "string",
+          "description": "The pipeline that analysed the run-sample's reads, such as NextGENe.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "reference_genome",
+          "type": "string",
+          "description": "The reference genome build the reads were aligned against, as the source names it, such as hg19."
+        },
+        {
+          "name": "file_names",
+          "type": "list",
+          "itemType": "string",
+          "description": "The names of the files the analysis left, relative to its folder, from which the API works out which kinds of output it produced."
+        }
+      ],
+      "primaryKey": ["run_id", "pseudonymized_predictive_number"],
+      "foreignKeys": [
+        {
+          "fields": ["run_id", "pseudonymized_predictive_number"],
+          "reference": { "resource": "run_sample", "fields": ["run_id", "pseudonymized_predictive_number"] }
+        }
+      ]
+    },
+    "quality_metrics": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "The run of the analysis the metrics describe, filled from the record it was read under.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "pseudonymized_predictive_number",
+          "type": "string",
+          "description": "The pseudonym of the run-sample whose analysis the metrics describe, filled from the record it was read under.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "median_read_depth",
+          "type": "number",
+          "description": "The read depth over the target regions as the pipeline reports it, which may be fractional, such as 524.81."
+        },
+        {
+          "name": "observed_read_length",
+          "type": "integer",
+          "description": "The read length the run actually achieved, in bases."
+        }
+      ],
+      "primaryKey": ["run_id", "pseudonymized_predictive_number"],
+      "foreignKeys": [
+        {
+          "fields": ["run_id", "pseudonymized_predictive_number"],
+          "reference": { "resource": "analysis", "fields": ["run_id", "pseudonymized_predictive_number"] }
+        }
+      ]
+    },
+    "library": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "The library's name as the libraries table writes it, such as HyperCap MOP.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "abbreviation",
+          "type": "string",
+          "description": "A short name for the library."
+        },
+        {
+          "name": "match_text",
+          "type": "string",
+          "description": "The text the API's library matcher looks for in a run-sample's library clue to link it to this library."
+        },
+        {
+          "name": "available_from",
+          "type": "date",
+          "description": "The first day the library was in use, empty when the table gives no start."
+        },
+        {
+          "name": "available_to",
+          "type": "date",
+          "description": "The last day the library was in use, empty while it is still in use."
+        },
+        {
+          "name": "genes",
+          "type": "list",
+          "itemType": "string",
+          "description": "The genes the library covers, a trailing star marking one whose coding regions are all covered, such as BRCA1*."
+        },
+        {
+          "name": "input_amount",
+          "type": "integer",
+          "description": "The amount of material the preparation started from, in nanograms."
+        },
+        {
+          "name": "library_prep_kit",
+          "type": "string",
+          "description": "The kit the library was prepared with, such as KAPA HyperPlus."
+        },
+        {
+          "name": "pcr_free",
+          "type": "boolean",
+          "description": "Whether the preparation avoided a PCR amplification step."
+        },
+        {
+          "name": "target_enrichment_kit",
+          "type": "string",
+          "description": "The kit the target regions were enriched with, such as KAPA HyperCap."
+        },
+        {
+          "name": "umi_present",
+          "type": "boolean",
+          "description": "Whether unique molecular identifiers were used to tell duplicate reads apart."
+        },
+        {
+          "name": "intended_insert_size",
+          "type": "integer",
+          "description": "The fragment length the preparation aimed for, in bases."
+        },
+        {
+          "name": "intended_read_length",
+          "type": "integer",
+          "description": "The read length the library was designed for, in bases."
+        }
+      ]
+    },
+    "predictive_mapping": {
+      "$schema": "https://datapackage.org/profiles/2.0/tableschema.json",
+      "fields": [
+        {
+          "name": "pseudonymized_predictive_number",
+          "type": "string",
+          "description": "The pseudonym the pseudonymizer gave a predictive number, which names the sample's folders in the runs.",
+          "constraints": { "required": true }
+        },
+        {
+          "name": "predictive_number",
+          "type": "string",
+          "description": "The real predictive number the pseudonym stands for, as the mapping writes it, such as 2029/5678.",
+          "constraints": { "required": true }
+        }
+      ],
+      "primaryKey": ["pseudonymized_predictive_number"]
+    }
+  }
+}
