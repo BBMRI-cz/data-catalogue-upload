@@ -3,14 +3,16 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SequencingApi.Application.Abstractions.DataSource;
+using SequencingApi.Application.Abstractions.Extraction;
 using SequencingApi.Application.Abstractions.Repositories;
 using SequencingApi.Infrastructure.Configuration;
 using SequencingApi.Infrastructure.DataSource.Mmci;
+using SequencingApi.Infrastructure.Extraction;
 using SequencingApi.Infrastructure.Persistence;
 
 namespace SequencingApi.Infrastructure;
 
-/// <summary>Composition of the sequencing_api infrastructure layer (EF Core, export source).</summary>
+/// <summary>Composition of the sequencing_api infrastructure layer (EF Core, the data source, the target schema).</summary>
 public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(
@@ -21,6 +23,10 @@ public static class DependencyInjection
         services.AddSingleton(options);
 
         services.AddDbContext<SequencingDbContext>(db => db.UseNpgsql(options.ConnectionString));
+
+        // The target schema extraction files are written against, loaded here so a schema that does not
+        // load stops the host before it serves anything.
+        services.AddSingleton<IExtractionSchema>(SequencingExtractionSchema.LoadEmbedded());
 
         // One repository per aggregate root, plus the cross-aggregate read models.
         services.AddScoped<ISequencingRunRepository, SqlSequencingRunRepository>();

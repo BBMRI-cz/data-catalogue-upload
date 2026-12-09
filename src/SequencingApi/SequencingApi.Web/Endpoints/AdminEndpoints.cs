@@ -1,4 +1,6 @@
+using System.Text;
 using Mediator;
+using SequencingApi.Application.Features.Extraction;
 using SequencingApi.Application.Features.Ingest;
 using SequencingApi.Web.Http;
 using SequencingApi.Web.Mapping;
@@ -28,6 +30,18 @@ internal static class AdminEndpoints
             var result = await sender.Send(new GetLatestIngestRunQuery(), cancellationToken);
             return result.Match(
                 latest => Results.Ok(IngestStatusResponseMapper.ToResponse(running, latest)),
+                ErrorResults.Problem);
+        })
+        .WithTags("admin");
+
+        // The target schema this API publishes for extraction files (Frictionless Table Schema v2), exactly as
+        // embedded: what the Tool 1 student's tools read to learn every table and column an extraction
+        // file can fill. It describes columns, never runs or samples.
+        app.MapGet("/admin/extraction/schema", async (ISender sender, CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(new GetExtractionSchemaQuery(), cancellationToken);
+            return result.Match(
+                schema => Results.Text(schema, "application/json", Encoding.UTF8),
                 ErrorResults.Problem);
         })
         .WithTags("admin");
