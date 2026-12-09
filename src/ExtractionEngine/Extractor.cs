@@ -52,7 +52,7 @@ public static class Extractor
 
         var records = new List<ExtractedRecord>();
         var errors = new List<RecordError>();
-        var tallies = new Dictionary<string, ColumnTally>(StringComparer.Ordinal);
+        var coverage = new Dictionary<string, ColumnCoverage>(StringComparer.Ordinal);
         foreach (var table in plan.Value.Tables)
         {
             var reads = new List<TopLevelRead>();
@@ -67,7 +67,7 @@ public static class Extractor
                     continue;
                 }
 
-                reads.AddRange(read.Value.Select(raw => Assemble(dataFile, raw, tallies)));
+                reads.AddRange(read.Value.Select(raw => Assemble(dataFile, raw, coverage)));
             }
 
             foreach (var read in table.Repeats is RepeatStrategy.Accumulate ? reads : OnceCheck.Apply(table.Table, reads))
@@ -87,7 +87,7 @@ public static class Extractor
         var tablesRead = WithChildren(plan.Value.Tables).ToDictionary(table => table.Table.Name, StringComparer.Ordinal);
         var foundNothing = schema.Tables
             .Where(table => tablesRead.ContainsKey(table.Name))
-            .SelectMany(table => FoundNothing(tablesRead[table.Name], tallies));
+            .SelectMany(table => FoundNothing(tablesRead[table.Name], coverage));
         return new ExtractionResult(
             plan.Value.Source,
             file.Sha256,
@@ -105,12 +105,12 @@ public static class Extractor
     /// every one of those records left them empty. A child table's records are all those read under any of
     /// its parents. None when it read no records.
     /// </summary>
-    private static IEnumerable<EmptyColumn> FoundNothing(TablePlan table, Dictionary<string, ColumnTally> tallies) =>
-        !tallies.TryGetValue(table.Table.Name, out var tally)
+    private static IEnumerable<EmptyColumn> FoundNothing(TablePlan table, Dictionary<string, ColumnCoverage> coverage) =>
+        !coverage.TryGetValue(table.Table.Name, out var tableCoverage)
             ? []
             : table.Table.Fields
-                .Where(field => !tally.Found.Contains(field.Name) && table.Columns.Any(column => column.Field.Name == field.Name))
-                .Select(field => new EmptyColumn(GapList.Column(table.Table.Name, field.Name), tally.Records, Empty: tally.Records));
+                .Where(field => !tableCoverage.Found.Contains(field.Name) && table.Columns.Any(column => column.Field.Name == field.Name))
+                .Select(field => new EmptyColumn(GapList.Column(table.Table.Name, field.Name), tableCoverage.Records, Empty: tableCoverage.Records));
 
     /// <summary>
     /// Decodes a top-level record and every record read under it. A value that does not decode fails the
@@ -118,10 +118,10 @@ public static class Extractor
     /// values - nor any of the records under it - is returned. Its key is kept either way, so a copy that
     /// failed still counts as a copy (<see cref="OnceCheck"/>).
     /// </summary>
-    private static TopLevelRead Assemble(DataFile dataFile, RawRecord raw, Dictionary<string, ColumnTally> tallies)
+    private static TopLevelRead Assemble(DataFile dataFile, RawRecord raw, Dictionary<string, ColumnCoverage> coverage)
     {
         var failures = new List<(string Column, string Reason)>();
-        var record = Decode(dataFile, raw, null, failures, tallies);
+        var record = Decode(dataFile, raw, null, failures, coverage);
         var key = Key(raw.Table.Table, record.Values, failures);
 
         return failures switch
@@ -155,7 +155,7 @@ public static class Extractor
     /// Decodes every mapped column of one record, fills its parent keys from
     /// <paramref name="parentValues"/> - the values of the record it was read under, null for a top-level
     /// record - then decodes the records read under it; each value that fails is added to
-    /// <paramref name="failures"/>. Each record counts in its table's tally, with every column it found a
+    /// <paramref name="failures"/>. Each record counts in its table's coverage, with every column it found a
     /// value for - a value that does not decode too, since the source had something there.
     /// </summary>
     private static ExtractedRecord Decode(
@@ -163,16 +163,16 @@ public static class Extractor
         RawRecord raw,
         IReadOnlyDictionary<string, object?>? parentValues,
         List<(string Column, string Reason)> failures,
-        Dictionary<string, ColumnTally> tallies)
+        Dictionary<string, ColumnCoverage> coverage)
     {
         var table = raw.Table;
-        if (!tallies.TryGetValue(table.Table.Name, out var tally))
+        if (!coverage.TryGetValue(table.Table.Name, out var tableCoverage))
         {
-            tally = new ColumnTally();
-            tallies.Add(table.Table.Name, tally);
+            tableCoverage = new ColumnCoverage();
+            coverage.Add(table.Table.Name, tableCoverage);
         }
 
-        tally.Records++;
+        tableCoverage.Records++;
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var field in table.Table.Fields)
         {
@@ -187,14 +187,14 @@ public static class Extractor
                 // A child record's column is named with its table, so it is never taken for the top-level record's.
                 var name = parentValues is null ? column.Field.Name : $"{table.Table.Name}.{column.Field.Name}";
                 failures.Add((name, decoded.FirstError.Description));
-                tally.Found.Add(column.Field.Name);
+                tableCoverage.Found.Add(column.Field.Name);
             }
             else
             {
                 values[column.Field.Name] = decoded.Value;
                 if (!IsEmpty(decoded.Value))
                 {
-                    tally.Found.Add(column.Field.Name);
+                    tableCoverage.Found.Add(column.Field.Name);
                 }
             }
         }
@@ -204,7 +204,7 @@ public static class Extractor
             FillParentKeys(values, table.ParentKeys, parentValues);
         }
 
-        var children = raw.Children.Select(child => Decode(dataFile, child, values, failures, tallies)).ToList();
+        var children = raw.Children.Select(child => Decode(dataFile, child, values, failures, coverage)).ToList();
         return new ExtractedRecord(table.Table.Name, dataFile.Name, values, children);
     }
 
@@ -233,7 +233,7 @@ public static class Extractor
     }
 
     /// <summary>What one table's records found: how many it read, and which mapped columns any of them had a value for.</summary>
-    private sealed class ColumnTally
+    private sealed class ColumnCoverage
     {
         public int Records { get; set; }
 
