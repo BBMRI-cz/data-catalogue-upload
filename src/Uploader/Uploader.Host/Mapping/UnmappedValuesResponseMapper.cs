@@ -13,7 +13,8 @@ internal static class UnmappedValuesResponseMapper
     private static UnmappedValueResponse ToResponse(UnmappedListEntry entry) => new(
         entry.Key.Field.ToString(),
         entry.Key.Value,
-        new UnmappedContextResponse(entry.Key.Context.SampleType, entry.Hints.Label),
+        new UnmappedContextResponse(entry.Key.Context.SampleType),
+        new UnmappedHintsResponse(entry.Hints.Label),
         entry.Count,
         entry.FirstSeenAt);
 }

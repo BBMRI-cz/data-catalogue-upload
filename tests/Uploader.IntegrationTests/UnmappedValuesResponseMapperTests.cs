@@ -37,13 +37,15 @@ public sealed class UnmappedValuesResponseMapperTests
                 new UnmappedValueResponse(
                     "Biospecimens.storageConditions",
                     "PS",
-                    new UnmappedContextResponse(SampleType: "genome", Label: "Whole blood"),
+                    new UnmappedContextResponse(SampleType: "genome"),
+                    new UnmappedHintsResponse(Label: "Whole blood"),
                     412,
                     FirstSeen),
                 new UnmappedValueResponse(
                     "SamplePreparation.libraryPreparationKit",
                     "KAPA HyperPlus Kit",
-                    new UnmappedContextResponse(SampleType: null, Label: null),
+                    new UnmappedContextResponse(SampleType: null),
+                    new UnmappedHintsResponse(Label: null),
                     2075,
                     FirstSeen.AddDays(2)),
             ],
