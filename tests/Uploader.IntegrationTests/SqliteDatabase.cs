@@ -1,6 +1,8 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Uploader.Infrastructure.Persistence;
 
 namespace Uploader.IntegrationTests;
@@ -33,18 +35,31 @@ internal sealed class SqliteDatabase : IDisposable
     /// </summary>
     public UploaderDbContext NewMigratedContext()
     {
-        var options = new DbContextOptionsBuilder<UploaderDbContext>()
+        var context = new UploaderDbContext(MigrationOptions());
+        context.Database.Migrate();
+        return context;
+    }
+
+    /// <summary>
+    /// A context over the schema the migrations build up to and including <paramref name="migration"/>,
+    /// so a test can put rows in the shape a later migration finds them in. Only raw SQL fits that
+    /// schema; the model is the latest one.
+    /// </summary>
+    public UploaderDbContext NewContextMigratedTo(string migration)
+    {
+        var context = new UploaderDbContext(MigrationOptions());
+        context.GetService<IMigrator>().Migrate(migration);
+        return context;
+    }
+
+    private DbContextOptions<UploaderDbContext> MigrationOptions() =>
+        new DbContextOptionsBuilder<UploaderDbContext>()
             .UseSqlite(_connection)
 
             // The migrations are generated for Postgres, so the model as SQLite maps it always differs
             // from their snapshot. Whether they match the model is checked against Npgsql instead.
             .ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning))
             .Options;
-
-        var context = new UploaderDbContext(options);
-        context.Database.Migrate();
-        return context;
-    }
 
     public void Dispose() => _connection.Dispose();
 }
