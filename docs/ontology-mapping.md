@@ -19,7 +19,7 @@ the next run re-sends.
 
 ## The resolver
 
-`TermResolver` (`Uploader.Application/Mapping/Ontology/`, with `OntologyFields`, `UnmappedValue` and the stand-in) is built once per run, from that run's term lists
+`TermResolver` (`Uploader.Application/Mapping/Ontology/`, with `OntologyFields`, `UnmappedValue`, `UnmappedKey`, `TermHints` and the stand-in) is built once per run, from that run's term lists
 and mapping-table snapshot, and handed to the payload mappers. It does no I/O. Each value reaches it
 exactly as the source served it (`C504`, `Female`, `MOU`, `53`, `BRCA1*`, `NB552710`), and goes
 through three steps:
@@ -82,10 +82,10 @@ A field is a catalogue table and column as EMX2 spells them in a GraphQL mutatio
 | `Personal.genderAtBirth` | the sex (`male`, `female`) | biobank `sex` | none |
 | `Personal.primaryAffiliatedInstitute` | the biobank code (`MOU`, `BBM`) | biobank `biobank` | none |
 | `Clinical.diagnosis` | each ICD-10 code without the dot (`C504`) | every non-genome sample's and every diagnostic specimen's `diagnosis` | none |
-| `Material.materialType` | the material code (`1`, `53`, `SD`, `PK`) | sample `material_type` | `{sampleType, label}` |
-| `Material.pathologicalState` | the material code | sample `material_type` | `{sampleType, label}` |
-| `Biospecimens.biospecimenForm` | the material code | sample `material_type` | `{sampleType, label}` |
-| `Biospecimens.storageConditions` | the material code | sample `material_type` | `{sampleType, label}` |
+| `Material.materialType` | the material code (`1`, `53`, `SD`, `PK`) | sample `material_type` | `{sampleType}`, with `label` as a hint |
+| `Material.pathologicalState` | the material code | sample `material_type` | `{sampleType}`, with `label` as a hint |
+| `Biospecimens.biospecimenForm` | the material code | sample `material_type` | `{sampleType}`, with `label` as a hint |
+| `Biospecimens.storageConditions` | the material code | sample `material_type` | `{sampleType}`, with `label` as a hint |
 | `Biospecimens.managingBiobank` | the biobank code (`MOU`, `BBM`) | the patient's `biobank` | none |
 | `Biospecimens.availability` | `Depleted` or `Available`, computed | sample `available_samples_no` | none |
 | `SamplePreparation.libraryPreparationKit` | the kit name (`KAPA HyperPlus Kit`) | run-sample's `library.library_prep_kit` | none |
@@ -99,11 +99,13 @@ A field is a catalogue table and column as EMX2 spells them in a GraphQL mutatio
 | `Analysis.referenceGenomeUsed` | the build (`v37`, `hg19`, `GRCh37`) | analysis `reference_genome` | none |
 
 **The material code's context** (`TermContext.Material`) is the biobank's sample type (`tissue`,
-`serum`, `genome`) and the biobank API's `material_type_label` (`Malignant tumour (RNAlater)`, or
-null for a code the API does not know). The same code is a different material on a different sample
-type, and one code says something different in each of its four columns, so the lookup key is the
-field, the value and the whole context. Today's rules read only the sample type; the label is there
-for whoever maps a code without the biobank's code book to hand.
+`serum`, `genome`). The same code is a different material on a different sample type, and one code
+says something different in each of its four columns, so the lookup key is the field, the value and
+the whole context. The context holds the key and nothing else. **The biobank API's
+`material_type_label`** (`Malignant tumour (RNAlater)`, or null for a code the API does not know) is
+a hint (`TermHints.Material`): it travels with the value for whoever maps a code without the
+biobank's code book to hand, onto the unmapped list and its warning, but nothing is ever looked up by
+it, so a reworded label never changes a key.
 
 **Availability is computed, not mapped**: `Depleted` at zero units left, `Available` otherwise
 (`CatalogueSampleMapper`). The export says only whether anything is left, so it is our code's to work
@@ -185,20 +187,24 @@ the terms appearing in the catalogue, publishes them on the next run.
 
 ## Unmapped values
 
-An unmapped value is the field, the value as served, and its context - never an identifier or a
-record. Values are collected per patient while that patient's payloads are built, and kept only if
-the patient is upload-eligible: data of a patient without consent never leaves the uploader, not even
-as an unmapped value. Each distinct value is logged once per run, as a warning that says whether the
-mapping table had no answer or answered a term the live list does not have; a material code's warning
-carries its context (`Biospecimens.storageConditions 'PS' (sampleType: genome, label: Whole blood with
-DNA stabiliser)`), since the code alone does not say which material it is.
+An unmapped value is the field, the value as served, and its context - its key - with its hints
+beside the key - never an identifier or a record. Values are collected per patient while that
+patient's payloads are built, and kept only if the patient is upload-eligible: data of a patient
+without consent never leaves the uploader, not even as an unmapped value. Each distinct value - by
+key, whatever its hints - is logged once per run, as a warning that says whether the mapping table
+had no answer or answered a term the live list does not have; a material code's warning carries its
+context and its label (`Biospecimens.storageConditions 'PS' (sampleType: genome, label: Whole blood
+with DNA stabiliser)`), since the code alone does not say which material it is.
 
 ### The unmapped list
 
 At the end of a run its misses are written to the uploader's `unmapped_value` table
 (`IUnmappedValueRepository`, `SqlUnmappedValueRepository`), one row per field, value and context - the
-mapping table's own key - with:
+mapping table's own key, and for a material code field + value + sample type - with:
 
+- **the label**, the biobank API's `material_type_label` for a material code, in a column of its own
+  beside the key: a hint, never part of it, so a run that meets a code under a reworded label updates
+  its row rather than adding one. Within a run, a value keeps the label of the first row that held it.
 - **`count`**, the number of catalogue rows in the run whose field held the value. A row counts once
   even when its array field holds the value twice: two samples of one patient with the same diagnosis
   are one `Clinical` row, and two files of one role are one `Analysis` row. The resolver does this by
@@ -221,8 +227,15 @@ How the run writes it depends on whether it heard from every source:
 - **A run that stops before its first patient** (the study, the term lists, the mapping table or the
   patient list could not be had) met nothing and leaves the list as it was.
 
-The context is stored as one JSON column holding the keys that are set (`{}` for none): it is part of
-the key and only ever read back whole.
+The context is stored as one JSON column holding the keys that are set (`{}` for none,
+`{"sampleType":"genome"}` for a material code): it is part of the key and only ever read back whole.
+The label is its own nullable column, outside the key.
+
+Before [#175](https://github.com/BBMRI-cz/data-catalogue-upload/issues/175) the label was stored
+inside the context, and so inside the key. The migration that moved it out (`AddUnmappedValueLabel`)
+empties `unmapped_value` rather than mix the two keys: the list is empty from the deploy until the
+next run, which refills it - wholly once a run every source answered - and `first_seen_at` starts
+over.
 
 ### `GET /admin/ontology/unmapped`
 
@@ -234,7 +247,8 @@ change once the format is confirmed):
   {
     "field": "Biospecimens.storageConditions",
     "value": "PS",
-    "context": { "sample_type": "genome", "label": "Whole blood with DNA stabiliser" },
+    "context": { "sample_type": "genome" },
+    "hints": { "label": "Whole blood with DNA stabiliser" },
     "count": 412,
     "first_seen_at": "2026-11-23T02:00:04.117+00:00"
   },
@@ -242,6 +256,7 @@ change once the format is confirmed):
     "field": "SamplePreparation.libraryPreparationKit",
     "value": "KAPA HyperPlus Kit",
     "context": {},
+    "hints": {},
     "count": 2075,
     "first_seen_at": "2026-11-23T02:00:04.117+00:00"
   }
@@ -249,9 +264,11 @@ change once the format is confirmed):
 ```
 
 Items are sorted by field, then by count, descending, so within each term list the values most rows
-hold come first; ties go by value. `context` holds only the keys that are set: the material code's
-`sample_type` and `label` (no `label` for a code the biobank API does not know), and nothing for every
-other field. It is read from the table, so it answers between runs and before the first one (`[]`).
+hold come first; ties go by value. **`context` is the key and `hints` are not**: copy `field`,
+`value` and `context` into a mapping entry as they are, and only read `hints`. Each holds only the
+keys that are set - `context` a material code's `sample_type`, `hints` its `label` when the biobank
+API knows one - and is `{}` otherwise; more hints can be added later without touching any key. It is
+read from the table, so it answers between runs and before the first one (`[]`).
 Like `/admin/sync` it is on the uploader's port 8003, which is published on loopback only.
 
 **The run summary** counts the distinct values a run left unmapped - by field, value and context, the

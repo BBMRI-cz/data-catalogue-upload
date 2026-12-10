@@ -126,7 +126,7 @@ curl http://localhost:8002/admin/extraction/schema # {"name": "sequencing-api", 
 RUN_MIGRATIONS=true ASPNETCORE_URLS=http://localhost:8003 dotnet run --project src/Uploader/Uploader.Host
 curl -X POST http://localhost:8003/admin/sync      # 202 started, 409 one is already running
 curl http://localhost:8003/admin/sync              # {"running": false, "last_run": {"uploaded": ..., "unmapped": ..., "failure": null}}
-curl http://localhost:8003/admin/ontology/unmapped # [{"field": ..., "value": ..., "context": {...}, "count": ..., "first_seen_at": ...}]
+curl http://localhost:8003/admin/ontology/unmapped # [{"field": ..., "value": ..., "context": {...}, "hints": {...}, "count": ..., "first_seen_at": ...}]
 ```
 
 All three triggers return at once and run in the background; the `GET` beside each reports the
