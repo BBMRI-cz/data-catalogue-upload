@@ -1,5 +1,6 @@
-# The sync job and its database. Run this wherever you want the upload to happen — it reads no
-# files, so unlike the two source stacks it is not tied to any machine.
+# The sync job and its database. Run this wherever you want the upload to happen — the one file it
+# reads, the mapping file, comes from this checkout, so unlike the two source stacks it is not tied
+# to any machine.
 #
 #   docker compose -f compose.uploader.yml up -d --build
 #   curl -X POST http://127.0.0.1:8003/admin/sync    # sync now, on top of the schedule
@@ -57,6 +58,10 @@ services:
       # is not the same as contacting them and failing - see docs/catalogue-api-contract.md.
       RADIOLOGY_API_URL: ""
       WSI_API_URL: ""
+      # The mapping file every sync resolves ontology terms through - MMCI's, from this checkout, so a
+      # change to it arrives through a pull request like any other and reaches the next sync after a
+      # git pull, without a restart. The host refuses to start without it.
+      UPLOADER_MAPPING_FILE: /data/mapping-files/mmci.json
     # Lets the URLs above say host.docker.internal when a source stack runs on this same machine.
     # Harmless when they do not.
     extra_hosts:
@@ -71,6 +76,10 @@ services:
       # source APIs there is no bind variable: loopback only. Trigger it from this machine, over SSH
       # from anywhere else.
       - "127.0.0.1:8003:8003"
+    volumes:
+      # The folder, not the file: git pull replaces a changed file rather than rewriting it, and a
+      # container that mounted the file alone would go on reading the old one until it was recreated.
+      - "./mapping-files:/data/mapping-files:ro"
 
 volumes:
   uploader_db_data:
