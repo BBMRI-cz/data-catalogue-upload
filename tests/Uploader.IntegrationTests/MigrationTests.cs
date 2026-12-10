@@ -30,14 +30,40 @@ public sealed class MigrationTests
     public async Task TheMigratedSchemaHoldsTheUnmappedList()
     {
         using var db = new SqliteDatabase();
-        var miss = new UnmappedValue(OntologyFields.StorageConditions, "9", TermContext.Material("tissue", null));
+        var key = new UnmappedKey(OntologyFields.StorageConditions, "9", TermContext.Material("tissue"));
+        var hints = TermHints.Material("Unknown tissue");
 
         await new SqlUnmappedValueRepository(db.NewMigratedContext(), new SettableClock(Now))
-            .ReplaceAsync("run-1", new Dictionary<UnmappedValue, int> { [miss] = 3 }, default);
+            .ReplaceAsync("run-1", new Dictionary<UnmappedKey, UnmappedTally> { [key] = new(hints, 3) }, default);
 
         var entry = Assert.Single(
             await new SqlUnmappedValueRepository(db.NewMigratedContext(), TimeProvider.System).GetAllAsync(default));
-        Assert.Equal(new UnmappedListEntry(miss.Field, "9", miss.Context, 3, Now), entry);
+        Assert.Equal(new UnmappedListEntry(key, hints, 3, Now), entry);
+    }
+
+    /// <summary>
+    /// Before the label became a hint it was part of the stored context, so a row from then is keyed
+    /// on something no run writes any more. The migration empties the list rather than mix the two
+    /// keys; the next clean run refills it.
+    /// </summary>
+    [Fact]
+    public async Task TheLabelMigrationEmptiesTheUnmappedList()
+    {
+        using var db = new SqliteDatabase();
+        const string labelledContext = """{"sampleType":"tissue","label":"Unknown tissue"}""";
+        using (var before = db.NewContextMigratedTo("AddSyncRunUnmappedCount"))
+        {
+            await before.Database.ExecuteSqlAsync(
+                $"""
+                INSERT INTO unmapped_value (Field, Value, Context, Count, FirstSeenAt, LastRunId)
+                VALUES ('Biospecimens.storageConditions', '9', {labelledContext}, 3, {Now}, 'run-1')
+                """);
+        }
+
+        var entries = await new SqlUnmappedValueRepository(db.NewMigratedContext(), TimeProvider.System)
+            .GetAllAsync(default);
+
+        Assert.Empty(entries);
     }
 
     [Fact]

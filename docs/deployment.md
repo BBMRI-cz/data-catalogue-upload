@@ -320,9 +320,18 @@ curl -s http://127.0.0.1:8003/admin/ontology/unmapped
 ```json
 [
   {
+    "field": "Biospecimens.storageConditions",
+    "value": "PS",
+    "context": { "sample_type": "genome" },
+    "hints": { "label": "Whole blood with DNA stabiliser" },
+    "count": 412,
+    "first_seen_at": "2026-11-23T02:00:04+00:00"
+  },
+  {
     "field": "SamplePreparation.libraryPreparationKit",
     "value": "KAPA HyperPlus Kit",
     "context": {},
+    "hints": {},
     "count": 2075,
     "first_seen_at": "2026-10-26T02:00:04+00:00"
   }
@@ -331,9 +340,15 @@ curl -s http://127.0.0.1:8003/admin/ontology/unmapped
 
 It is read from the uploader's database, so it answers between runs - `[]` before the first. A run
 that heard from every source replaces the list; one that a source did not answer only adds to it, so
-an outage does not empty it. Each item is a field, a value as the source served it, its context, a
-count and the first sighting - never an identifier. [`ontology-mapping.md`](ontology-mapping.md)
-covers how values get there and how a mapping takes them off.
+an outage does not empty it. Each item is a field, a value as the source served it, its context -
+with the field and the value, the key a mapping is written under - its hints (the biobank's label for
+a material code, never part of the key), a count and the first sighting - never an identifier.
+[`ontology-mapping.md`](ontology-mapping.md) covers how values get there and how a mapping takes them
+off.
+
+The deploy that moved the label out of the key (#175) empties the list once, as its migration runs
+at start-up: it answers `[]` until the next sync refills it, and every `first_seen_at` starts over.
+Nothing else needs doing - no published row changes.
 
 ### The schedule, and why it runs in-process
 

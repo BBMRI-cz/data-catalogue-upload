@@ -250,7 +250,8 @@ public sealed class TermResolutionTests
 
     /// <summary>
     /// A bare material code means nothing without its sample type, so the one warning a run logs for
-    /// it says which sample type and label it came with - the same context it is looked up in.
+    /// it says which sample type it came with - the same context it is looked up in. A code the
+    /// biobank API has no label for has no hints, so the line names none.
     /// </summary>
     [Fact]
     public async Task AnUnknownMaterialCodeIsReportedOncePerFieldWithItsContext()
@@ -266,9 +267,9 @@ public sealed class TermResolutionTests
         // Tissue is tissue whatever the code, so only the two columns that read the code itself miss.
         Assert.Equal(2, logger.Warnings.Count);
         Assert.Single(logger.Warnings, warning =>
-            warning.Contains("Material.pathologicalState '9' (sampleType: tissue, label: -)", StringComparison.Ordinal));
+            warning.Contains("Material.pathologicalState '9' (sampleType: tissue)", StringComparison.Ordinal));
         Assert.Single(logger.Warnings, warning =>
-            warning.Contains("Biospecimens.storageConditions '9' (sampleType: tissue, label: -)", StringComparison.Ordinal));
+            warning.Contains("Biospecimens.storageConditions '9' (sampleType: tissue)", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -291,10 +292,11 @@ public sealed class TermResolutionTests
 
     /// <summary>
     /// The mapping table's key is the field, the value and the whole context, so each of the four
-    /// columns asks about the code together with the sample type and the biobank API's label.
+    /// columns asks about the code together with its sample type - and with nothing else: the biobank
+    /// API's label is a hint for whoever maps the code, never part of what is looked up.
     /// </summary>
     [Fact]
-    public async Task TheMaterialCodeIsLookedUpWithItsSampleTypeAndLabel()
+    public async Task TheMaterialCodeIsLookedUpWithItsSampleTypeAlone()
     {
         var mapping = new FakeMappingTable();
         var sample = new SampleDto { Type = "serum", MaterialType = "SD", MaterialTypeLabel = "Serum, nitrogen-stored" };
@@ -313,7 +315,7 @@ public sealed class TermResolutionTests
             lookups.Select(lookup => lookup.Field).Distinct());
         Assert.All(
             lookups,
-            lookup => Assert.Equal(TermContext.Material("serum", "Serum, nitrogen-stored"), lookup.Context));
+            lookup => Assert.Equal(TermContext.Material("serum"), lookup.Context));
     }
 
     /// <summary>

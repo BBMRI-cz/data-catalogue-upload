@@ -18,7 +18,8 @@ internal sealed class GetUnmappedValuesQueryHandler
     /// <summary>
     /// By field and then by count, descending, so within each term list the values most rows hold come
     /// first - those are the mappings worth making first. Value and context only break ties, so the
-    /// order is the same on every read.
+    /// order is the same on every read; they are the rest of the key, so no two entries tie on all of
+    /// them.
     /// </summary>
     public async ValueTask<ErrorOr<GetUnmappedValuesQueryResult>> Handle(
         GetUnmappedValuesQuery query,
@@ -28,11 +29,10 @@ internal sealed class GetUnmappedValuesQueryHandler
         return new GetUnmappedValuesQueryResult(
         [
             .. entries
-                .OrderBy(entry => entry.Field.ToString(), StringComparer.Ordinal)
+                .OrderBy(entry => entry.Key.Field.ToString(), StringComparer.Ordinal)
                 .ThenByDescending(entry => entry.Count)
-                .ThenBy(entry => entry.Value, StringComparer.Ordinal)
-                .ThenBy(entry => entry.Context.SampleType, StringComparer.Ordinal)
-                .ThenBy(entry => entry.Context.Label, StringComparer.Ordinal),
+                .ThenBy(entry => entry.Key.Value, StringComparer.Ordinal)
+                .ThenBy(entry => entry.Key.Context.SampleType, StringComparer.Ordinal),
         ]);
     }
 }

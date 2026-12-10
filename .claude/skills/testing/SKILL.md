@@ -133,7 +133,9 @@ Assert.Equal("P1", Assert.Single(loaded).Id.Value);
 Call `NewContext()` again for the read to prove the round-trip went through the DB, not an in-memory tracked
 graph. The uploader's helper also has `NewMigratedContext()`, which builds the schema by applying the
 migrations instead: `MigrationTests` uses it to prove a migration creates what the repositories write, and
-checks `HasPendingModelChanges()` on an Npgsql context so a model change without its migration fails there
+`NewContextMigratedTo("<Migration>")` to stop short of a later migration, put rows in with raw SQL in the
+shape that migration finds them in, and prove what it does to them (`AddUnmappedValueLabel` empties
+`unmapped_value`); it also checks `HasPendingModelChanges()` on an Npgsql context so a model change without its migration fails there
 (biobank_api's and sequencing_api's `MigrationTests` make the same check). The schema only uses column types SQLite supports, so this stays representative of PostgreSQL - SQLite
 also honours `CHECK` constraints and `ON DELETE CASCADE`, so both are worth asserting there. Keep pure mapping
 logic (domain <-> EF entity) in `MapperTests` where it needs no engine - and pin there what SQLite cannot show:

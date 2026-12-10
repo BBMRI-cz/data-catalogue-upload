@@ -288,6 +288,9 @@ namespace Uploader.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("FirstSeenAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Label")
+                        .HasColumnType("text");
+
                     b.Property<string>("LastRunId")
                         .IsRequired()
                         .HasColumnType("text");

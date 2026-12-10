@@ -21,8 +21,8 @@ namespace Uploader.Application.Mapping;
 /// </para>
 /// <para>
 /// The four material-code fields read the code's sample type from its <see cref="TermContext"/>: the
-/// same code is a different material on a tissue and on a serum sample. Today's rules ignore the
-/// biobank API's label; it is in the context for the student's table.
+/// same code is a different material on a tissue and on a serum sample. The biobank API's label is
+/// not in the context - it is a hint that rides beside an unmapped value - so no rule can read it.
 /// </para>
 /// </summary>
 public sealed class RuleMappingSnapshot : IMappingSnapshot

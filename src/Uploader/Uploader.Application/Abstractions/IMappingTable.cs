@@ -34,6 +34,11 @@ public interface IMappingSnapshot
 /// context. A biobank material code (<c>2</c>, <c>PS</c>) means one thing on a tissue sample and
 /// another on a serum one, so the four material-code fields carry <see cref="Material"/>; every other
 /// field carries <see cref="Empty"/>.
+/// <para>
+/// It holds the key and nothing else. What only helps a person map the value - the biobank's label
+/// for a code - is a <see cref="Mapping.TermHints"/>, which rides beside an unmapped value and is
+/// never looked up.
+/// </para>
 /// </summary>
 public sealed record TermContext
 {
@@ -42,20 +47,11 @@ public sealed record TermContext
     /// <summary>The biobank's sample type (<c>tissue</c>, <c>serum</c>, <c>genome</c>), which says which code list the code is from.</summary>
     public string? SampleType { get; private init; }
 
-    /// <summary>
-    /// The biobank API's English meaning of the code (<c>Malignant tumour (RNAlater)</c>), or null for
-    /// a code it does not know. Today's rules key on the code alone; it is here for whoever maps a
-    /// value without the biobank's code book to hand.
-    /// </summary>
-    public string? Label { get; private init; }
-
     /// <summary>The context of a biobank material code.</summary>
-    public static TermContext Material(string? sampleType, string? label) =>
-        new() { SampleType = sampleType, Label = label };
+    public static TermContext Material(string? sampleType) => new() { SampleType = sampleType };
 
     /// <summary>For a log line: nothing for an empty context, the keys that are set otherwise.</summary>
-    public override string ToString() =>
-        this == Empty ? string.Empty : $"sampleType: {SampleType ?? "-"}, label: {Label ?? "-"}";
+    public override string ToString() => this == Empty ? string.Empty : $"sampleType: {SampleType}";
 }
 
 /// <summary>The three things the mapping table can say about a value.</summary>

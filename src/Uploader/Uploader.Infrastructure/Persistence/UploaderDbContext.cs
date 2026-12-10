@@ -97,6 +97,7 @@ public sealed class UploaderDbContext : DbContext
             builder.ToTable("unmapped_value");
 
             // The mapping table's own key: one value can be unmapped in two fields, or in two contexts.
+            // The label is a hint beside the key and never part of it.
             builder.HasKey(value => new { value.Field, value.Value, value.Context });
         });
     }

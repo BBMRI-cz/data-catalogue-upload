@@ -21,9 +21,15 @@ public sealed class UnmappedValuesResponseMapperTests
         var response = UnmappedValuesResponseMapper.ToResponse(new GetUnmappedValuesQueryResult(
         [
             new UnmappedListEntry(
-                OntologyFields.StorageConditions, "PS", TermContext.Material("genome", "Whole blood"), 412, FirstSeen),
+                new(OntologyFields.StorageConditions, "PS", TermContext.Material("genome")),
+                TermHints.Material("Whole blood"),
+                412,
+                FirstSeen),
             new UnmappedListEntry(
-                OntologyFields.LibraryPreparationKit, "KAPA HyperPlus Kit", TermContext.Empty, 2075, FirstSeen.AddDays(2)),
+                new(OntologyFields.LibraryPreparationKit, "KAPA HyperPlus Kit", TermContext.Empty),
+                TermHints.Empty,
+                2075,
+                FirstSeen.AddDays(2)),
         ]));
 
         Assert.Equal(
@@ -31,13 +37,15 @@ public sealed class UnmappedValuesResponseMapperTests
                 new UnmappedValueResponse(
                     "Biospecimens.storageConditions",
                     "PS",
-                    new UnmappedContextResponse(SampleType: "genome", Label: "Whole blood"),
+                    new UnmappedContextResponse(SampleType: "genome"),
+                    new UnmappedHintsResponse(Label: "Whole blood"),
                     412,
                     FirstSeen),
                 new UnmappedValueResponse(
                     "SamplePreparation.libraryPreparationKit",
                     "KAPA HyperPlus Kit",
-                    new UnmappedContextResponse(SampleType: null, Label: null),
+                    new UnmappedContextResponse(SampleType: null),
+                    new UnmappedHintsResponse(Label: null),
                     2075,
                     FirstSeen.AddDays(2)),
             ],

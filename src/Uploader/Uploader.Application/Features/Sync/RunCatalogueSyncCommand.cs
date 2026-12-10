@@ -130,9 +130,10 @@ internal sealed class RunCatalogueSyncCommandHandler
 
         var seenPatientIds = new HashSet<PatientId>();
 
-        // Each distinct miss of the run, with the number of catalogue rows that held it, and whether
-        // the run heard from every source - which decides whether those misses are the whole list.
-        var runMisses = new Dictionary<UnmappedValue, int>();
+        // Each distinct miss of the run, by its key, with its hints and the number of catalogue rows
+        // that held it, and whether the run heard from every source - which decides whether those
+        // misses are the whole list.
+        var runMisses = new Dictionary<UnmappedKey, UnmappedTally>();
         var everySourceAnswered = true;
 
         foreach (var rawPatient in fetched.Value)
@@ -247,7 +248,7 @@ internal sealed class RunCatalogueSyncCommandHandler
     /// </summary>
     private Task RecordUnmappedAsync(
         string runId,
-        IReadOnlyDictionary<UnmappedValue, int> runMisses,
+        IReadOnlyDictionary<UnmappedKey, UnmappedTally> runMisses,
         bool everySourceAnswered,
         CancellationToken cancellationToken) =>
         everySourceAnswered
@@ -259,30 +260,31 @@ internal sealed class RunCatalogueSyncCommandHandler
     /// resolver records a miss once per row, an array field included. Each value is logged the first
     /// time the run meets it rather than once per row, saying whether the mapping table had no answer
     /// or answered a term the live list does not have. A value looked up in a context - a material
-    /// code, with its sample type - is logged with it, since the code alone does not say which
-    /// material it is.
+    /// code, with its sample type - is logged with it and with its hints - the biobank's label -
+    /// since the code alone does not say which material it is. Misses are counted by key, so hints
+    /// never split a value: a value keeps the hints of the first row that held it.
     /// </summary>
     private void CountMisses(
         IEnumerable<UnmappedValue> misses,
-        Dictionary<UnmappedValue, int> runMisses,
+        Dictionary<UnmappedKey, UnmappedTally> runMisses,
         TermResolver resolver)
     {
         foreach (var miss in misses)
         {
-            var rows = runMisses.GetValueOrDefault(miss);
-            runMisses[miss] = rows + 1;
-            if (rows > 0)
+            if (runMisses.TryGetValue(miss.Key, out var tally))
             {
+                runMisses[miss.Key] = tally with { Rows = tally.Rows + 1 };
                 continue;
             }
 
-            var context = miss.Context == TermContext.Empty ? string.Empty : $" ({miss.Context})";
-            if (resolver.MappingAnswerFor(miss) is { Outcome: MappingOutcome.Term, Term: { } term })
+            runMisses[miss.Key] = new UnmappedTally(miss.Hints, Rows: 1);
+            var context = Describe(miss);
+            if (resolver.MappingAnswerFor(miss.Key) is { Outcome: MappingOutcome.Term, Term: { } term })
             {
                 _logger.LogWarning(
                     "No term for {Field} '{Value}'{Context}: the mapping table answers '{Term}', which is not a live term",
-                    miss.Field,
-                    miss.Value,
+                    miss.Key.Field,
+                    miss.Key.Value,
                     context,
                     term);
             }
@@ -290,11 +292,22 @@ internal sealed class RunCatalogueSyncCommandHandler
             {
                 _logger.LogWarning(
                     "No term for {Field} '{Value}'{Context}: it is not a live term and the mapping table has no answer for it",
-                    miss.Field,
-                    miss.Value,
+                    miss.Key.Field,
+                    miss.Key.Value,
                     context);
             }
         }
+    }
+
+    /// <summary>
+    /// A miss's context and hints for its log line - <c> (sampleType: tissue, label: …)</c> - or
+    /// nothing when it has neither.
+    /// </summary>
+    private static string Describe(UnmappedValue miss)
+    {
+        var parts = new[] { miss.Key.Context.ToString(), miss.Hints.ToString() }.Where(part => part.Length > 0);
+        var described = string.Join(", ", parts);
+        return described.Length == 0 ? string.Empty : $" ({described})";
     }
 
     /// <summary>

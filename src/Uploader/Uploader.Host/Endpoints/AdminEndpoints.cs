@@ -73,20 +73,29 @@ public sealed record SyncRunResponse(
 /// <summary>
 /// One item of <c>GET /admin/ontology/unmapped</c>, in the exchange format proposed to the
 /// ontology-mapping student: the catalogue field as table and column, the value exactly as the source
-/// served it, the context it was looked up in, how many catalogue rows held it in the run that last
+/// served it, the context it was looked up in - with the field and the value, the key a mapping entry
+/// is written under - the hints beside that key, how many catalogue rows held it in the run that last
 /// met it, and when a run first did. It never carries an identifier or a record.
 /// </summary>
 public sealed record UnmappedValueResponse(
     string Field,
     string Value,
     UnmappedContextResponse Context,
+    UnmappedHintsResponse Hints,
     int Count,
     DateTimeOffset FirstSeenAt);
 
 /// <summary>
-/// The context a value was looked up in, holding only the keys that are set: the sample type and the
-/// biobank's label for a material code, and nothing - <c>{}</c> - for every other field.
+/// The context a value was looked up in, holding only the keys that are set: the sample type for a
+/// material code, and nothing - <c>{}</c> - for every other field. It is part of the key, so it can be
+/// copied into a mapping entry as it is.
 /// </summary>
 public sealed record UnmappedContextResponse(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SampleType,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SampleType);
+
+/// <summary>
+/// What helps whoever maps the value, never part of its key, holding only the hints that are set: the
+/// biobank's label for a material code it knows, and nothing - <c>{}</c> - otherwise.
+/// </summary>
+public sealed record UnmappedHintsResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Label);

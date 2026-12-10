@@ -146,7 +146,7 @@ public sealed class SequencingFetchTests
 
         Assert.Equal(Fingerprint.Of(fromTerm), Fingerprint.Of(fromRawBuild));
         Assert.Equal(termMisses, rawMisses);
-        Assert.DoesNotContain(rawMisses, miss => miss.Field == OntologyFields.ReferenceGenomeUsed);
+        Assert.DoesNotContain(rawMisses, miss => miss.Key.Field == OntologyFields.ReferenceGenomeUsed);
     }
 
     /// <summary>
@@ -167,8 +167,8 @@ public sealed class SequencingFetchTests
         Assert.Equal("Illumina NextSeq 550", prepared.Sequencing!.SequencingInstrumentModel);
         Assert.Equal(
             [
-                new UnmappedValue(OntologyFields.LibraryPreparationKit, "TSO500 DNA", TermContext.Empty),
-                new UnmappedValue(OntologyFields.TargetEnrichmentKit, "TSO500", TermContext.Empty),
+                new UnmappedValue(new(OntologyFields.LibraryPreparationKit, "TSO500 DNA", TermContext.Empty), TermHints.Empty),
+                new UnmappedValue(new(OntologyFields.TargetEnrichmentKit, "TSO500", TermContext.Empty), TermHints.Empty),
             ],
             misses);
     }

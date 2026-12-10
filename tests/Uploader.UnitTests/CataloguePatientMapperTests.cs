@@ -177,9 +177,9 @@ public sealed class CataloguePatientMapperTests
         Assert.Equal(1948, payload.Personal.YearOfBirth);
         Assert.Equal(
             [
-                new UnmappedValue(OntologyFields.GenderAtBirth, "unknown", TermContext.Empty),
-                new UnmappedValue(OntologyFields.PrimaryAffiliatedInstitute, "XYZ", TermContext.Empty),
-                new UnmappedValue(OntologyFields.Diagnosis, "C5091", TermContext.Empty),
+                new UnmappedValue(new(OntologyFields.GenderAtBirth, "unknown", TermContext.Empty), TermHints.Empty),
+                new UnmappedValue(new(OntologyFields.PrimaryAffiliatedInstitute, "XYZ", TermContext.Empty), TermHints.Empty),
+                new UnmappedValue(new(OntologyFields.Diagnosis, "C5091", TermContext.Empty), TermHints.Empty),
             ],
             misses);
     }

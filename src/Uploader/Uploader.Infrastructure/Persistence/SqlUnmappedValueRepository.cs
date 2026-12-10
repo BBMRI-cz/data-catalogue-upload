@@ -27,13 +27,13 @@ internal sealed class SqlUnmappedValueRepository : IUnmappedValueRepository
 
     public Task ReplaceAsync(
         string runId,
-        IReadOnlyDictionary<UnmappedValue, int> misses,
+        IReadOnlyDictionary<UnmappedKey, UnmappedTally> misses,
         CancellationToken cancellationToken) =>
         WriteAsync(runId, misses, removeTheRest: true, cancellationToken);
 
     public Task MergeAsync(
         string runId,
-        IReadOnlyDictionary<UnmappedValue, int> misses,
+        IReadOnlyDictionary<UnmappedKey, UnmappedTally> misses,
         CancellationToken cancellationToken) =>
         WriteAsync(runId, misses, removeTheRest: false, cancellationToken);
 
@@ -50,7 +50,7 @@ internal sealed class SqlUnmappedValueRepository : IUnmappedValueRepository
     /// </summary>
     private async Task WriteAsync(
         string runId,
-        IReadOnlyDictionary<UnmappedValue, int> misses,
+        IReadOnlyDictionary<UnmappedKey, UnmappedTally> misses,
         bool removeTheRest,
         CancellationToken cancellationToken)
     {
@@ -59,25 +59,28 @@ internal sealed class SqlUnmappedValueRepository : IUnmappedValueRepository
         var now = _timeProvider.GetUtcNow();
         var met = new HashSet<(string Field, string Value, string Context)>();
 
-        foreach (var (miss, rows) in misses)
+        foreach (var (key, tally) in misses)
         {
-            (string Field, string Value, string Context) key =
-                (miss.Field.ToString(), miss.Value, WriteContext(miss.Context));
-            met.Add(key);
+            (string Field, string Value, string Context) row =
+                (key.Field.ToString(), key.Value, WriteContext(key.Context));
+            met.Add(row);
 
-            if (listed.TryGetValue(key, out var entity))
+            // The hints are not part of the key, so a value met with new ones keeps its row and takes them.
+            if (listed.TryGetValue(row, out var entity))
             {
-                entity.Count = rows;
+                entity.Label = tally.Hints.Label;
+                entity.Count = tally.Rows;
                 entity.LastRunId = runId;
                 continue;
             }
 
             _context.UnmappedValues.Add(new UnmappedValueEntity
             {
-                Field = key.Field,
-                Value = key.Value,
-                Context = key.Context,
-                Count = rows,
+                Field = row.Field,
+                Value = row.Value,
+                Context = row.Context,
+                Label = tally.Hints.Label,
+                Count = tally.Rows,
                 FirstSeenAt = now,
                 LastRunId = runId,
             });
@@ -97,9 +100,8 @@ internal sealed class SqlUnmappedValueRepository : IUnmappedValueRepository
         // A field is stored as its Table.Column name; a table id has no dot in it.
         var field = entity.Field.Split('.', 2);
         return new UnmappedListEntry(
-            new OntologyField(field[0], field[1]),
-            entity.Value,
-            ReadContext(entity.Context),
+            new UnmappedKey(new OntologyField(field[0], field[1]), entity.Value, ReadContext(entity.Context)),
+            TermHints.Material(entity.Label),
             entity.Count,
             entity.FirstSeenAt);
     }
@@ -109,7 +111,7 @@ internal sealed class SqlUnmappedValueRepository : IUnmappedValueRepository
     /// it is part of the key. The empty context is <c>{}</c>.
     /// </summary>
     private static string WriteContext(TermContext context) =>
-        JsonSerializer.Serialize(new ContextColumn(context.SampleType, context.Label), ContextJson);
+        JsonSerializer.Serialize(new ContextColumn(context.SampleType), ContextJson);
 
     /// <summary>
     /// The material-code context is the only one with keys, and a material context with none set is
@@ -119,10 +121,8 @@ internal sealed class SqlUnmappedValueRepository : IUnmappedValueRepository
     {
         var column = JsonSerializer.Deserialize<ContextColumn>(json, ContextJson)
             ?? throw new InvalidOperationException($"Unreadable unmapped-value context: {json}");
-        return column is { SampleType: null, Label: null }
-            ? TermContext.Empty
-            : TermContext.Material(column.SampleType, column.Label);
+        return TermContext.Material(column.SampleType);
     }
 
-    private sealed record ContextColumn(string? SampleType, string? Label);
+    private sealed record ContextColumn(string? SampleType);
 }

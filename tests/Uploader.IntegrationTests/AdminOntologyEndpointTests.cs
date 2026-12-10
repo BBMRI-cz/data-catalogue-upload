@@ -30,8 +30,8 @@ public sealed class AdminOntologyEndpointTests
 
     /// <summary>
     /// Sorted by field and then by count, descending, so within each term list the student meets the
-    /// values most rows hold first. Each item is the field, the value, its context, the count and the
-    /// first sighting - nothing else.
+    /// values most rows hold first. Each item is the field, the value, its context, its hints, the
+    /// count and the first sighting - nothing else.
     /// </summary>
     [Fact]
     public async Task ServesTheStoredListByFieldThenMostRowsFirstWithoutARun()
@@ -41,10 +41,9 @@ public sealed class AdminOntologyEndpointTests
         using var client = factory.CreateClientWithSchema();
         await SeedAsync(
             factory,
-            (new UnmappedValue(OntologyFields.GenderAtBirth, "x", TermContext.Empty), 1),
-            (new UnmappedValue(OntologyFields.Diagnosis, "C5091", TermContext.Empty), 2),
-            (new UnmappedValue(OntologyFields.PathologicalState, "9", TermContext.Material("tissue", "Malignant tumour")), 3),
-            (new UnmappedValue(OntologyFields.Diagnosis, "C5092", TermContext.Empty), 7));
+            (new UnmappedValue(new(OntologyFields.GenderAtBirth, "x", TermContext.Empty), TermHints.Empty), 1),
+            (new UnmappedValue(new(OntologyFields.Diagnosis, "C5091", TermContext.Empty), TermHints.Empty), 2),
+            (new UnmappedValue(new(OntologyFields.Diagnosis, "C5092", TermContext.Empty), TermHints.Empty), 7));
 
         using var list = await GetUnmappedAsync(client);
 
@@ -53,7 +52,6 @@ public sealed class AdminOntologyEndpointTests
             [
                 ("Clinical.diagnosis", "C5092", 7),
                 ("Clinical.diagnosis", "C5091", 2),
-                ("Material.pathologicalState", "9", 3),
                 ("Personal.genderAtBirth", "x", 1),
             ],
             items.Select(item => (
@@ -62,16 +60,42 @@ public sealed class AdminOntologyEndpointTests
                 item.GetProperty("count").GetInt32())));
 
         Assert.All(items, item => Assert.Equal(
-            ["field", "value", "context", "count", "first_seen_at"],
+            ["field", "value", "context", "hints", "count", "first_seen_at"],
             item.EnumerateObject().Select(property => property.Name)));
         Assert.Equal(FirstSeen, items[0].GetProperty("first_seen_at").GetDateTimeOffset());
-
-        // A context holds the keys that are set: the material code's two, and none for every other field.
-        Assert.Equal(
-            """{"sample_type":"tissue","label":"Malignant tumour"}""",
-            items[2].GetProperty("context").GetRawText());
-        Assert.Equal("{}", items[3].GetProperty("context").GetRawText());
         Assert.Equal(0, source.Fetches);
+    }
+
+    /// <summary>
+    /// The key and the hints are served apart, so the student copies <c>context</c> into a mapping
+    /// entry as it is and only reads <c>hints</c>. Each holds the keys that are set: a material code's
+    /// sample type and, when the biobank API knows one, its label; <c>{}</c> otherwise.
+    /// </summary>
+    [Fact]
+    public async Task ServesTheContextAndTheHintsApart()
+    {
+        using var factory = new UploaderWebApplicationFactory(new HeldSourceDataGateway());
+        using var client = factory.CreateClientWithSchema();
+        await SeedAsync(
+            factory,
+            (new UnmappedValue(
+                new(OntologyFields.StorageConditions, "PS", TermContext.Material("genome")),
+                TermHints.Material("Whole blood with DNA stabiliser")), 3),
+            (new UnmappedValue(new(OntologyFields.PathologicalState, "9", TermContext.Material("tissue")), TermHints.Empty), 2),
+            (new UnmappedValue(new(OntologyFields.GenderAtBirth, "x", TermContext.Empty), TermHints.Empty), 1));
+
+        using var list = await GetUnmappedAsync(client);
+
+        Assert.Equal(
+            [
+                ("PS", """{"sample_type":"genome"}""", """{"label":"Whole blood with DNA stabiliser"}"""),
+                ("9", """{"sample_type":"tissue"}""", "{}"),
+                ("x", "{}", "{}"),
+            ],
+            list.RootElement.EnumerateArray().Select(item => (
+                item.GetProperty("value").GetString(),
+                item.GetProperty("context").GetRawText(),
+                item.GetProperty("hints").GetRawText())));
     }
 
     /// <summary>
@@ -121,7 +145,9 @@ public sealed class AdminOntologyEndpointTests
         using var scope = factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<UploaderDbContext>();
         await new SqlUnmappedValueRepository(context, new SettableClock(FirstSeen)).ReplaceAsync(
-            "run-1", misses.ToDictionary(miss => miss.Miss, miss => miss.Rows), default);
+            "run-1",
+            misses.ToDictionary(miss => miss.Miss.Key, miss => new UnmappedTally(miss.Miss.Hints, miss.Rows)),
+            default);
     }
 
     private static async Task<JsonDocument> GetUnmappedAsync(HttpClient client)
