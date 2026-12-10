@@ -90,7 +90,7 @@ internal static class LiveTerms
         return new TermLists(lists);
     }
 
-    /// <summary>A real resolver over <see cref="Lists"/> and, unless told otherwise, today's rules.</summary>
-    public static TermResolver Resolver(IMappingSnapshot? mapping = null) =>
-        new(Lists(), mapping ?? new RuleMappingSnapshot());
+    /// <summary>A real resolver over <see cref="Lists"/> and, unless told otherwise, today's mapping file.</summary>
+    public static TermResolver Resolver(MappingFile? mapping = null) =>
+        new(Lists(), mapping ?? MappingFiles.Today);
 }

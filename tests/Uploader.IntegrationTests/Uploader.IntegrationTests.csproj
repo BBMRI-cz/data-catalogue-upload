@@ -14,6 +14,9 @@
   <ItemGroup>
     <!-- A recorded GET /patients payload, the contract the biobank API actually serves. -->
     <Content Include="TestData\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- MMCI's mapping file, which the host under test resolves terms through and MmciMappingFileTests
+         pins to today's answers. -->
+    <Content Include="..\..\mapping-files\mmci.json" Link="TestData\MappingFiles\mmci.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -114,7 +114,7 @@ public sealed class UnmappedValueRepositoryTests
     }
 
     /// <summary>
-    /// The list is keyed as the mapping table is - field, value and the whole context, which for a
+    /// The list is keyed as the mapping file is - field, value and the whole context, which for a
     /// material code is its sample type - so one code in two sample types, or in two fields, is two
     /// entries.
     /// </summary>

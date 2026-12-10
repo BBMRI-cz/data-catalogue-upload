@@ -2,7 +2,7 @@ namespace Uploader.Infrastructure.Persistence.Entities;
 
 /// <summary>
 /// EF row for the <c>unmapped_value</c> table: one value on the unmapped list, keyed on its field, its
-/// value and its context. It holds no identifier and no record, only what the mapping table would be
+/// value and its context. It holds no identifier and no record, only what a mapping-file entry would be
 /// keyed on, the hints beside that key and how many catalogue rows held it.
 /// </summary>
 public sealed class UnmappedValueEntity

@@ -103,7 +103,7 @@ public sealed class CatalogueSequencingMapperTests
         var prep = PreparationWithGenes("BRCA1*", "TP53", "ALK*");
 
         // The libraries table stars a gene whose coding regions are all covered. The star is not part
-        // of the HGNC symbol, so the mapping table takes it off - "BRCA1*" is not a term. Each list is
+        // of the HGNC symbol, so the gene-star rule takes it off - "BRCA1*" is not a term. Each list is
         // ordered, so the fingerprint does not follow the libraries table's order.
         Assert.Equal(["ALK", "BRCA1"], prep.FullySequencedGenes);
         Assert.Equal(["TP53"], prep.PartiallySequencedGenes);
@@ -357,7 +357,7 @@ public sealed class CatalogueSequencingMapperTests
 
     /// <summary>
     /// The platform and the instrument serial go to the resolver as served: neither is a term, so the
-    /// mapping table turns them into one - the model from the serial's prefix.
+    /// mapping file turns each into one - the platform's name, and the serial's instrument model.
     /// </summary>
     [Fact]
     public void TheRunsPlatformAndSerialBecomeTerms()
@@ -373,11 +373,11 @@ public sealed class CatalogueSequencingMapperTests
     }
 
     /// <summary>
-    /// A NovaSeq serial and a vendor nobody has named a platform for: no rule decides them, so both are
+    /// A NovaSeq serial and a vendor nobody has named a platform for: no entry decides them, so both are
     /// left out of a row that still goes out, and reported.
     /// </summary>
     [Fact]
-    public void APlatformAndSerialNoRuleKnowsAreLeftOutAndRecorded()
+    public void APlatformAndSerialNoEntryKnowsAreLeftOutAndRecorded()
     {
         var misses = new List<UnmappedValue>();
         var run = Run("R1") with { RunDate = "2024-01-04", Platform = "Element", InstrumentId = "A00123" };
@@ -405,7 +405,7 @@ public sealed class CatalogueSequencingMapperTests
     {
         var misses = new List<UnmappedValue>();
         var terms = new TermResolver(
-            LiveTerms.Lists((OntologyFields.SequencingMethod, [])), new RuleMappingSnapshot());
+            LiveTerms.Lists((OntologyFields.SequencingMethod, [])), MappingFiles.Today);
 
         var sequencing = Assert.Single(
             Map(new SequencingDto { Samples = [Sample("p0001", Run("R1"))] }, misses, terms).SamplePreparations)

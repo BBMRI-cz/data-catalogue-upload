@@ -66,7 +66,7 @@ public interface ICatalogueGateway
 /// <summary>
 /// One ontology column the uploader fills, named the way the catalogue spells it: the EMX2 table id
 /// and the column's GraphQL name, <c>Material.materialType</c>. It is what a term list is read for,
-/// what the mapping table is keyed on and what an unmapped value is reported under, so all three name
+/// what a mapping-file entry is keyed on and what an unmapped value is reported under, so all three name
 /// the same column the same way. The fields themselves are declared in <c>OntologyFields</c>.
 /// </summary>
 public sealed record OntologyField(string Table, string Column)

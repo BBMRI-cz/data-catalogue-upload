@@ -163,7 +163,8 @@ public sealed class CatalogueSampleMapperTests
     /// <summary>
     /// Benign and premalignant tissue, mononuclear cells, primary cell cultures and RNAlater storage
     /// have no term on purpose, so nothing is reported - the unmapped list is for values nobody has
-    /// decided on. Which columns each of them leaves empty is pinned in <see cref="RuleMappingTableTests"/>.
+    /// decided on. Which columns each of them leaves empty is the mapping file's to say, pinned by
+    /// <c>MmciMappingFileTests</c> in the integration tests.
     /// </summary>
     [Theory]
     [InlineData("tissue", "3")]    // benign: no pathological state
@@ -209,7 +210,7 @@ public sealed class CatalogueSampleMapperTests
     {
         var misses = new List<UnmappedValue>();
         var terms = new TermResolver(
-            LiveTerms.Lists((OntologyFields.Availability, ["Available"])), new RuleMappingSnapshot());
+            LiveTerms.Lists((OntologyFields.Availability, ["Available"])), MappingFiles.Today);
 
         var payload = Payload(Sample() with { AvailableSamplesNo = 0 }, biobank: "MOU", misses: misses, terms: terms);
 

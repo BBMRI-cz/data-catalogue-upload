@@ -9,6 +9,13 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Uploader\Uploader.Application\Uploader.Application.csproj" />
     <ProjectReference Include="..\..\src\Uploader\Uploader.Domain\Uploader.Domain.csproj" />
+    <!-- For MappingFileParser: the handler's tests resolve through the real parser and the real file. -->
+    <ProjectReference Include="..\..\src\Uploader\Uploader.Infrastructure\Uploader.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- MMCI's mapping file, embedded rather than copied so the unit tests read it without touching the disk. -->
+    <EmbeddedResource Include="..\..\mapping-files\mmci.json" LogicalName="mmci.json" />
   </ItemGroup>
 
   <ItemGroup>

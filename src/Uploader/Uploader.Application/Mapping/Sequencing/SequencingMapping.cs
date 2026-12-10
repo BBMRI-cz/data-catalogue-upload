@@ -13,7 +13,7 @@ internal static class SequencingMapping
 {
     /// <summary>
     /// <c>Sequencing.SequencingMethod</c>, worked out rather than translated, so it is ours to compute
-    /// and not the mapping table's. The source has no method field - the sample sheet's assay names a
+    /// and not the mapping file's. The source has no method field - the sample sheet's assay names a
     /// kit or an index set - and every MMCI run is Illumina sequencing by synthesis, so this is the
     /// constant the previous uploader sent for MiSeq and NextSeq alike. The term still goes through
     /// the resolver, so a catalogue that drops it shows it as unmapped.

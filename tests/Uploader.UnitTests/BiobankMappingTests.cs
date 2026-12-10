@@ -5,7 +5,7 @@ namespace Uploader.UnitTests;
 
 /// <summary>
 /// The derived values in the biobank -> catalogue mapping: identifiers and the age. The ICD-10 dot rule
-/// is a mapping-table rule now, covered in <see cref="RuleMappingTableTests"/>.
+/// is a code rule now, covered in <see cref="CodeRulesTests"/>.
 /// </summary>
 public sealed class BiobankMappingTests
 {

@@ -22,7 +22,7 @@ public sealed class RunCatalogueSyncHandlerTests
         new(
             source,
             catalogue,
-            new RuleMappingTable(),
+            new FakeMappingFileProvider(),
             state,
             runs,
             new FakeUnmappedValueRepository(),

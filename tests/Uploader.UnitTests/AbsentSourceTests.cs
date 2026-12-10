@@ -24,7 +24,7 @@ public sealed class AbsentSourceTests
         new(
             source,
             catalogue,
-            new RuleMappingTable(),
+            new FakeMappingFileProvider(),
             state,
             runs,
             new FakeUnmappedValueRepository(),

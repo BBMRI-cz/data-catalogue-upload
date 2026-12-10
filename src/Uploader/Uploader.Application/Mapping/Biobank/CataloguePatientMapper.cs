@@ -87,7 +87,7 @@ public static class CataloguePatientMapper
 
     /// <summary>
     /// The ICD-10 codes the patient's samples and diagnostic specimens carry, as the biobank exports
-    /// them - without the dot, which the mapping table puts in. A genome sample's diagnosis describes
+    /// them - without the dot, which a code rule puts in. A genome sample's diagnosis describes
     /// the blood draw rather than a diagnosed condition, so it is left out. The resolver de-duplicates
     /// and orders what it makes of them.
     /// </summary>
