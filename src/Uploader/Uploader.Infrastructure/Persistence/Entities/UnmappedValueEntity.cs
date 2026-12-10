@@ -19,6 +19,12 @@ public sealed class UnmappedValueEntity
     /// </summary>
     public string Context { get; set; } = default!;
 
+    /// <summary>
+    /// The biobank API's label for a material code, null when it knows none or the field has no
+    /// code - a hint, not part of the key, so a reworded label updates this row rather than adding one.
+    /// </summary>
+    public string? Label { get; set; }
+
     /// <summary>Catalogue rows that held the value in <see cref="LastRunId"/>.</summary>
     public int Count { get; set; }
 
