@@ -13,7 +13,9 @@ namespace Uploader.IntegrationTests;
 
 /// <summary>
 /// The real uploader host with the Quartz scheduler off, its database on a throwaway SQLite file and
-/// both gateways faked, so a test drives the real endpoints, runner, handler and repositories.
+/// both gateways faked, so a test drives the real endpoints, runner, handler and repositories. Its
+/// mapping file is the repository's own, read from disk as the deployed host reads it; a test can set
+/// <c>UPLOADER_MAPPING_FILE</c> to something else, or to null to leave it unset.
 /// </summary>
 /// <remarks>
 /// A file, not <c>:memory:</c>: a sync runs in the background while the test polls
@@ -24,8 +26,16 @@ internal sealed class UploaderWebApplicationFactory : WebApplicationFactory<Prog
 {
     private readonly string _databasePath = Path.Join(Path.GetTempPath(), $"uploader-{Guid.NewGuid():N}.db");
     private readonly ISourceDataGateway _source;
+    private readonly Dictionary<string, string?> _settings = new() { ["UPLOADER_MAPPING_FILE"] = MmciMappingFile.Path };
 
-    public UploaderWebApplicationFactory(ISourceDataGateway source) => _source = source;
+    public UploaderWebApplicationFactory(ISourceDataGateway source, IReadOnlyDictionary<string, string?>? settings = null)
+    {
+        _source = source;
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+        {
+            _settings[key] = value;
+        }
+    }
 
     /// <summary>Build the host and create the schema it reads and writes.</summary>
     public HttpClient CreateClientWithSchema()
@@ -41,6 +51,11 @@ internal sealed class UploaderWebApplicationFactory : WebApplicationFactory<Prog
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("DisableScheduler", "true");
+        foreach (var (key, value) in _settings.Where(setting => setting.Value is not null))
+        {
+            builder.UseSetting(key, value);
+        }
+
         builder.ConfigureTestServices(services =>
         {
             // Swap the Postgres DbContext for SQLite; keep the real repositories. EF Core 10 applies

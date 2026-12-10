@@ -271,6 +271,24 @@ namespace Uploader.Infrastructure.Persistence.Migrations
                     b.ToTable("sync_run", (string)null);
                 });
 
+            modelBuilder.Entity("Uploader.Infrastructure.Persistence.Entities.SyncRunMappingFileEntity", b =>
+                {
+                    b.Property<string>("SyncRunId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FileHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("SyncRunId");
+
+                    b.ToTable("sync_run_mapping_file", (string)null);
+                });
+
             modelBuilder.Entity("Uploader.Infrastructure.Persistence.Entities.UnmappedValueEntity", b =>
                 {
                     b.Property<string>("Field")
@@ -375,6 +393,15 @@ namespace Uploader.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Uploader.Infrastructure.Persistence.Entities.SyncRunMappingFileEntity", b =>
+                {
+                    b.HasOne("Uploader.Infrastructure.Persistence.Entities.SyncRunEntity", null)
+                        .WithOne("MappingFile")
+                        .HasForeignKey("Uploader.Infrastructure.Persistence.Entities.SyncRunMappingFileEntity", "SyncRunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Uploader.Infrastructure.Persistence.Entities.WsiSyncStateEntity", b =>
                 {
                     b.HasOne("Uploader.Infrastructure.Persistence.Entities.SampleSyncStateEntity", null)
@@ -396,6 +423,11 @@ namespace Uploader.Infrastructure.Persistence.Migrations
                     b.Navigation("Sequencing");
 
                     b.Navigation("Wsi");
+                });
+
+            modelBuilder.Entity("Uploader.Infrastructure.Persistence.Entities.SyncRunEntity", b =>
+                {
+                    b.Navigation("MappingFile");
                 });
 #pragma warning restore 612, 618
         }

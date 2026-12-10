@@ -151,7 +151,7 @@ public sealed class CataloguePatientMapperTests
     /// <summary>
     /// Every ontology value reaches the resolver as the biobank served it. One with no term is left
     /// out of a row that still goes out, and recorded as the biobank spelled it - which is what the
-    /// mapping table would have to be keyed on to fill it.
+    /// mapping-file entry would have to be keyed on to fill it.
     /// </summary>
     [Fact]
     public void AValueWithNoTermIsLeftOutOfTheRowAndRecordedAsServed()

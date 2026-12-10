@@ -15,4 +15,7 @@ public sealed class SyncRunEntity
     public int SourceUnavailableCount { get; set; }
     public int UnmappedCount { get; set; }
     public string? Failure { get; set; }
+
+    /// <summary>The mapping file the run loaded, or null when it stopped before loading one.</summary>
+    public SyncRunMappingFileEntity? MappingFile { get; set; }
 }

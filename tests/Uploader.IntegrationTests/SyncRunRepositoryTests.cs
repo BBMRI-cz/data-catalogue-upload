@@ -65,6 +65,7 @@ public sealed class SyncRunRepositoryTests
         var clock = new SettableClock(Started);
         var repository = new SyncRunRepository(db.NewContext(), clock);
         await repository.StartAsync("run-1", default);
+        await repository.RecordMappingFileAsync("run-1", new MappingFileIdentity("mmci", "5e1f"), default);
 
         // Distinct values, so a dropped or transposed field cannot pass.
         clock.Now = Started.AddMinutes(18);
@@ -98,7 +99,42 @@ public sealed class SyncRunRepositoryTests
                 Skipped: 5,
                 Failed: 6,
                 SourceUnavailable: 7,
-                Unmapped: 8),
+                Unmapped: 8,
+                new MappingFileIdentity("mmci", "5e1f")),
             latest);
+    }
+
+    /// <summary>A run that stopped before loading the mapping file reads back without one.</summary>
+    [Fact]
+    public async Task ARunThatNeverLoadedTheMappingFileHasNone()
+    {
+        using var db = new SqliteDatabase();
+        var repository = new SyncRunRepository(db.NewContext(), new SettableClock(Started));
+        await repository.StartAsync("run-1", default);
+        await repository.FinishAsync(
+            new RunCatalogueSyncCommandResult("run-1") { Failed = 1, Failure = "Cannot load the mapping file: mapping file not found: x" },
+            default);
+
+        var latest = await new SyncRunRepository(db.NewContext(), TimeProvider.System).GetLatestAsync(default);
+
+        Assert.Null(latest!.MappingFile);
+    }
+
+    /// <summary>
+    /// The mapping file is recorded as it loads, so a run still running - or one cut short, which
+    /// never finishes - says which mappings it published with.
+    /// </summary>
+    [Fact]
+    public async Task AnUnfinishedRunShowsTheMappingFileItLoaded()
+    {
+        using var db = new SqliteDatabase();
+        var repository = new SyncRunRepository(db.NewContext(), new SettableClock(Started));
+        await repository.StartAsync("run-1", default);
+        await repository.RecordMappingFileAsync("run-1", new MappingFileIdentity("mmci", "5e1f"), default);
+
+        var latest = await new SyncRunRepository(db.NewContext(), TimeProvider.System).GetLatestAsync(default);
+
+        Assert.Null(latest!.FinishedAt);
+        Assert.Equal(new MappingFileIdentity("mmci", "5e1f"), latest.MappingFile);
     }
 }

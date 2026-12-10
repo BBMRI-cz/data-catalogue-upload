@@ -51,8 +51,10 @@ against `sequencing-db`, set `POSTGRES_PORT=5434`.
 
 **uploader:** `POSTGRES_USER|PASSWORD|DB|HOST|PORT`, the source and catalogue URLs,
 `PSEUDONYM_PREFIX` (default `mmci`) - the biobank prefix on every pseudonym the uploader mints, see
-[`docs/pseudonymization.md`](docs/pseudonymization.md) - and `UPLOADER_SYNC_CRON`, the Quartz
-schedule in UTC (default `0 0 2 ? * MON,WED,FRI`).
+[`docs/pseudonymization.md`](docs/pseudonymization.md) - `UPLOADER_SYNC_CRON`, the Quartz
+schedule in UTC (default `0 0 2 ? * MON,WED,FRI`), and `UPLOADER_MAPPING_FILE` - required: the host
+refuses to start without it; `mapping-files/mmci.json`, the repository's copy, read afresh at every
+sync ([`docs/ontology-mapping.md`](docs/ontology-mapping.md)).
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -123,9 +125,10 @@ curl http://localhost:8002/admin/ingest            # {"running": false, "last_ru
 curl http://localhost:8002/admin/extraction/schema # {"name": "sequencing-api", "version": 1, "tables": {...}}
 
 # uploader sync service (http://localhost:8003; syncs Mon/Wed/Fri 02:00 UTC, and on demand)
-RUN_MIGRATIONS=true ASPNETCORE_URLS=http://localhost:8003 dotnet run --project src/Uploader/Uploader.Host
+RUN_MIGRATIONS=true ASPNETCORE_URLS=http://localhost:8003 UPLOADER_MAPPING_FILE=mapping-files/mmci.json \
+  dotnet run --project src/Uploader/Uploader.Host
 curl -X POST http://localhost:8003/admin/sync      # 202 started, 409 one is already running
-curl http://localhost:8003/admin/sync              # {"running": false, "last_run": {"uploaded": ..., "unmapped": ..., "failure": null}}
+curl http://localhost:8003/admin/sync              # {"running": false, "last_run": {"uploaded": ..., "unmapped": ..., "failure": null, "mapping_file_hash": ..., "mapping_file_source": "mmci"}}
 curl http://localhost:8003/admin/ontology/unmapped # [{"field": ..., "value": ..., "context": {...}, "hints": {...}, "count": ..., "first_seen_at": ...}]
 ```
 
@@ -134,7 +137,9 @@ latest run - `finished_at` null with `running` false means it was cut short (a c
 and `failure` says why a run could not do anything at all. `GET /admin/ontology/unmapped` serves the
 values the runs could not fill an ontology field from, read from the uploader's `unmapped_value`
 table, so it answers without a run; [`docs/ontology-mapping.md`](docs/ontology-mapping.md) covers
-how a run writes it. `GET /admin/extraction/schema` serves the target schema biobank_api or
+how a run writes it, and how an entry in `mapping-files/mmci.json` takes a value off it. The uploader
+reads that file afresh at every sync, so an edit to it reaches the next `POST /admin/sync` without a
+restart. `GET /admin/extraction/schema` serves the target schema biobank_api or
 sequencing_api publishes for extraction files, the embedded file byte for byte, and biobank_api's
 `GET /admin/extraction/gaps` the gap list of
 the latest finished ingest that ran the extraction engine - see [`docs/extraction.md`](docs/extraction.md).

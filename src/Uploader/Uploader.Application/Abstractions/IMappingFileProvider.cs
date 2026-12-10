@@ -1,39 +1,34 @@
 using ErrorOr;
+using Uploader.Application.Mapping;
 
 namespace Uploader.Application.Abstractions;
 
 /// <summary>
-/// The table that translates a source value into an ontology term, for the values that are not a term
-/// already. It is loaded once at the start of a run and every lookup after that is in memory, so a
-/// sync never waits on whoever maintains the table.
+/// Where a run gets the mapping file - the reviewed answers that translate a source value into an
+/// ontology term. A run loads it once, before its first patient, and every lookup after that is in
+/// memory.
 /// <para>
-/// Today's hand-written rules stand in for it (<c>RuleMappingTable</c>). Switching to the
-/// ontology-mapping student's approved table is a swap of this one implementation; see
-/// <c>docs/ontology-mapping.md</c>.
+/// Its one implementation, <c>MappingFileOnDisk</c>, reads <c>mapping-files/mmci.json</c> from the
+/// uploader's checkout, fresh at every sync, so a merged change reaches the catalogue with a
+/// <c>git pull</c>. The approval tool will supply the approved file through another implementation;
+/// see <c>docs/ontology-mapping.md</c>.
 /// </para>
 /// </summary>
-public interface IMappingTable
-{
-    Task<ErrorOr<IMappingSnapshot>> LoadAsync(CancellationToken cancellationToken);
-}
-
-/// <summary>The mapping table as it stood when the run loaded it.</summary>
-public interface IMappingSnapshot
+public interface IMappingFileProvider
 {
     /// <summary>
-    /// What the table says <paramref name="value"/> means in <paramref name="field"/>. A term answer
-    /// must be an exact term of that field's list; the resolver checks it against the live one and
-    /// treats any other answer as unmapped.
+    /// The mapping file as it stands now, or every reason it cannot be had - which ends the run before
+    /// its first patient.
     /// </summary>
-    MappingAnswer Lookup(OntologyField field, string value, TermContext context);
+    Task<ErrorOr<MappingFile>> LoadAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
-/// What the mapping table is told about a value besides its field: one source value can stand for
-/// different terms in different settings, so the lookup key is the field, the value and its whole
-/// context. A biobank material code (<c>2</c>, <c>PS</c>) means one thing on a tissue sample and
-/// another on a serum one, so the four material-code fields carry <see cref="Material"/>; every other
-/// field carries <see cref="Empty"/>.
+/// What a value is looked up with besides its field: one source value can stand for different terms
+/// in different settings, so the lookup key is the field, the value and its whole context - exactly
+/// what a mapping-file entry is keyed on. A biobank material code (<c>2</c>, <c>PS</c>) means one
+/// thing on a tissue sample and another on a serum one, so the four material-code fields carry
+/// <see cref="Material"/>; every other field carries <see cref="Empty"/>.
 /// <para>
 /// It holds the key and nothing else. What only helps a person map the value - the biobank's label
 /// for a code - is a <see cref="Mapping.TermHints"/>, which rides beside an unmapped value and is
@@ -54,7 +49,7 @@ public sealed record TermContext
     public override string ToString() => this == Empty ? string.Empty : $"sampleType: {SampleType}";
 }
 
-/// <summary>The three things the mapping table can say about a value.</summary>
+/// <summary>The three things a mapping can say about a value.</summary>
 public enum MappingOutcome
 {
     /// <summary>Nobody has decided what the value means, so it goes on the unmapped list.</summary>
@@ -68,9 +63,9 @@ public enum MappingOutcome
 }
 
 /// <summary>
-/// One answer from the mapping table. "No term" and not found both leave the field out of the row,
-/// but only not found records the value as unmapped - so a deliberate empty is told apart from a
-/// value nobody has looked at.
+/// One answer from the mapping file or a code rule. "No term" and not found both leave the field out
+/// of the row, but only not found records the value as unmapped - so a deliberate empty is told apart
+/// from a value nobody has looked at.
 /// </summary>
 public sealed record MappingAnswer
 {

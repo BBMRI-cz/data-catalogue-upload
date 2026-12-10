@@ -53,7 +53,7 @@ internal sealed class RunCatalogueSyncCommandHandler
 {
     private readonly ISourceDataGateway _sourceGateway;
     private readonly ICatalogueGateway _catalogueGateway;
-    private readonly IMappingTable _mappingTable;
+    private readonly IMappingFileProvider _mappingFile;
     private readonly ISyncStateRepository _stateRepository;
     private readonly ISyncRunRepository _runRepository;
     private readonly IUnmappedValueRepository _unmappedValueRepository;
@@ -66,7 +66,7 @@ internal sealed class RunCatalogueSyncCommandHandler
     public RunCatalogueSyncCommandHandler(
         ISourceDataGateway sourceGateway,
         ICatalogueGateway catalogueGateway,
-        IMappingTable mappingTable,
+        IMappingFileProvider mappingFile,
         ISyncStateRepository stateRepository,
         ISyncRunRepository runRepository,
         IUnmappedValueRepository unmappedValueRepository,
@@ -78,7 +78,7 @@ internal sealed class RunCatalogueSyncCommandHandler
     {
         _sourceGateway = sourceGateway;
         _catalogueGateway = catalogueGateway;
-        _mappingTable = mappingTable;
+        _mappingFile = mappingFile;
         _stateRepository = stateRepository;
         _runRepository = runRepository;
         _unmappedValueRepository = unmappedValueRepository;
@@ -207,10 +207,13 @@ internal sealed class RunCatalogueSyncCommandHandler
 
     /// <summary>
     /// The run's resolver, from the live term list of every ontology field the uploader fills and the
-    /// mapping table as it stands now. Both are read once, here, before the first patient, so a lookup
-    /// never waits on either. When either cannot be had the run ends before syncing anything and says
-    /// why: resolving against a missing list would leave every value of that field out, and a save
-    /// replaces the whole row, so the run would erase the terms already published.
+    /// mapping file as it stands now. Both are read once, here, before the first patient, so a lookup
+    /// never waits on either, and the file is read fresh by every run, so a merged change reaches the
+    /// next one. When either cannot be had the run ends before syncing anything and says why:
+    /// resolving against a missing list, or without the file's entries, would leave every value they
+    /// answer out, and a save replaces the whole row, so the run would erase the terms already
+    /// published. The run records which mapping file it loaded as soon as it has loaded it, so a run
+    /// cut short still says which mappings it published with.
     /// </summary>
     private async Task<ErrorOr<TermResolver>> LoadResolverAsync(
         RunCatalogueSyncCommandResult result,
@@ -222,21 +225,27 @@ internal sealed class RunCatalogueSyncCommandHandler
             return Stop(result, "Cannot read the catalogue's term lists", terms.Errors);
         }
 
-        var mapping = await _mappingTable.LoadAsync(cancellationToken);
+        var mapping = await _mappingFile.LoadAsync(cancellationToken);
         if (mapping.IsError)
         {
-            return Stop(result, "Cannot load the mapping table", mapping.Errors);
+            return Stop(result, "Cannot load the mapping file", mapping.Errors);
         }
 
+        await _runRepository.RecordMappingFileAsync(
+            result.RunId, new MappingFileIdentity(mapping.Value.Source, mapping.Value.Sha256), cancellationToken);
         return new TermResolver(terms.Value, mapping.Value);
     }
 
-    /// <summary>Records why a run ends before its first patient, and hands back what stopped it.</summary>
+    /// <summary>
+    /// Records why a run ends before its first patient - every reason it was given, so a mapping file
+    /// with several problems can be fixed in one go - and hands back what stopped it.
+    /// </summary>
     private List<Error> Stop(RunCatalogueSyncCommandResult result, string reason, List<Error> errors)
     {
+        var reasons = string.Join("; ", errors.Select(error => error.Description));
         result.Failed++;
-        result.Failure = $"{reason}: {errors[0].Description}";
-        _logger.LogError("{Reason}: {Error}", reason, errors[0].Description);
+        result.Failure = $"{reason}: {reasons}";
+        _logger.LogError("{Reason}: {Error}", reason, reasons);
         return errors;
     }
 
@@ -258,11 +267,11 @@ internal sealed class RunCatalogueSyncCommandHandler
     /// <summary>
     /// Counts one patient's misses into the run's, one per catalogue row that held the value - the
     /// resolver records a miss once per row, an array field included. Each value is logged the first
-    /// time the run meets it rather than once per row, saying whether the mapping table had no answer
-    /// or answered a term the live list does not have. A value looked up in a context - a material
-    /// code, with its sample type - is logged with it and with its hints - the biobank's label -
-    /// since the code alone does not say which material it is. Misses are counted by key, so hints
-    /// never split a value: a value keeps the hints of the first row that held it.
+    /// time the run meets it rather than once per row, saying whether the mapping file or a code rule
+    /// answered a term the live list does not have, or neither had an answer. A value looked up in a
+    /// context - a material code, with its sample type - is logged with it and with its hints - the
+    /// biobank's label - since the code alone does not say which material it is. Misses are counted by
+    /// key, so hints never split a value: a value keeps the hints of the first row that held it.
     /// </summary>
     private void CountMisses(
         IEnumerable<UnmappedValue> misses,
@@ -278,24 +287,12 @@ internal sealed class RunCatalogueSyncCommandHandler
             }
 
             runMisses[miss.Key] = new UnmappedTally(miss.Hints, Rows: 1);
-            var context = Describe(miss);
-            if (resolver.MappingAnswerFor(miss.Key) is { Outcome: MappingOutcome.Term, Term: { } term })
-            {
-                _logger.LogWarning(
-                    "No term for {Field} '{Value}'{Context}: the mapping table answers '{Term}', which is not a live term",
-                    miss.Key.Field,
-                    miss.Key.Value,
-                    context,
-                    term);
-            }
-            else
-            {
-                _logger.LogWarning(
-                    "No term for {Field} '{Value}'{Context}: it is not a live term and the mapping table has no answer for it",
-                    miss.Key.Field,
-                    miss.Key.Value,
-                    context);
-            }
+            _logger.LogWarning(
+                "No term for {Field} '{Value}'{Context}: {Reason}",
+                miss.Key.Field,
+                miss.Key.Value,
+                Describe(miss),
+                resolver.Explain(miss.Key));
         }
     }
 

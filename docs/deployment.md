@@ -11,15 +11,16 @@ There is one compose file per stack, and each is deployable on its own machine.
 |---|---|---|---|
 | biobank | `compose.biobank.yml` | `biobank-db`, `biobank-api` | `/home/mou/patient_data`, and the checkout's `extraction-files/mmci.json` |
 | sequencing | `compose.sequencing.yml` | `sequencing-db`, `sequencing-api` | `/muni-sc/OrganisedRuns`, `/muni-sc/Libraries`, `/home/export/pseudonymization_table` |
-| uploader | `compose.uploader.yml` | `uploader-db`, `uploader` | nothing on disk |
+| uploader | `compose.uploader.yml` | `uploader-db`, `uploader` | the checkout's `mapping-files/` |
 
 The two source stacks are tied to a machine because of what they read. A Docker bind mount resolves
 on the host running the container and nowhere else, and pointing one at a path the host does not have
 gets you an empty directory rather than an error, so the service starts, reads nothing and reports
 zero records. Each therefore runs where its data already is.
 
-The uploader reads no files. It talks to both source APIs over HTTP, so it can sit on either source
-machine or on a third.
+The uploader reads no source data. It talks to both source APIs over HTTP, and the one file it
+reads - the mapping file - comes from its own checkout, so it can sit on either source machine or on
+a third.
 
 Docker Compose only talks to its local Docker daemon. It cannot start a container on another machine,
 so there is no single file orchestrating all of this. Check the repository out on each machine and
@@ -184,6 +185,16 @@ curl -s http://10.0.0.11:8001/patients | head -c 200
 If that hangs or is refused, the firewall or the bind address is wrong. Fix it before going on: the
 uploader treats an unreachable biobank as fatal, since every patient comes from it.
 
+The uploader resolves ontology terms through **the mapping file**, `mapping-files/mmci.json` in this
+checkout. `compose.uploader.yml` mounts the checkout's `mapping-files/` folder read-only at
+`/data/mapping-files` and sets `UPLOADER_MAPPING_FILE` to `/data/mapping-files/mmci.json`, so there is
+nothing to put in `.env` - but run the compose file from the checkout, since the mount is relative to
+it. It mounts the folder rather than the file on purpose: `git pull` replaces a changed file rather
+than rewriting it, and a container that mounted the file alone would go on reading the old one until
+it was recreated. The uploader refuses to start without the
+variable, and reads the file afresh at the start of every sync, so a mapping merged and pulled reaches
+the next sync without a restart ([`ontology-mapping.md`](ontology-mapping.md)).
+
 ## 6. The network between machines
 
 Neither source API has any authentication. `/patients` is an anonymous GET that returns real patient
@@ -276,7 +287,9 @@ curl -s http://127.0.0.1:8003/admin/sync
     "skipped": 0,
     "failed": 0,
     "source_unavailable": 0,
-    "unmapped": 29
+    "unmapped": 29,
+    "mapping_file_hash": "9f2c…",
+    "mapping_file_source": "mmci"
   }
 }
 ```
@@ -301,6 +314,12 @@ curl -s http://127.0.0.1:8003/admin/sync
 | `failed` | a payload the catalogue rejected, or a source that answered with something unreadable |
 | `source_unavailable` | a configured source that could not be reached at all |
 | `unmapped` | distinct values left out because no ontology term was found for them - not a failure, the rest of the row still went out |
+
+`mapping_file_hash` and `mapping_file_source` say which mapping file the run resolved its terms
+through: the sha256 of the file's bytes and its `source`. They are recorded as the file loads, so a
+run still going, or one cut short, has them too; a run that stopped before loading it has neither
+(`null`). `sha256sum mapping-files/mmci.json` in the checkout gives the hash the next sync will
+record.
 
 `failed` and `source_unavailable` are deliberately separate: the first means fix a payload, the
 second means chase an outage. A source with no URL is not deployed, is never contacted, and is
@@ -349,6 +368,41 @@ off.
 The deploy that moved the label out of the key (#175) empties the list once, as its migration runs
 at start-up: it answers `[]` until the next sync refills it, and every `first_seen_at` starts over.
 Nothing else needs doing - no published row changes.
+
+### Changing a mapping
+
+A mapping is an edit to `mapping-files/mmci.json`, merged through a pull request
+([`ontology-mapping.md`](ontology-mapping.md#adding-a-mapping) walks through one). To put it live, pull
+it into the uploader's checkout:
+
+```bash
+git pull   # in the checkout compose.uploader.yml runs from
+```
+
+No restart and no rebuild: the next sync - scheduled, or `POST /admin/sync` - reads the file afresh,
+and its `last_run.mapping_file_hash` matches `sha256sum mapping-files/mmci.json`. Every row holding a
+newly mapped value is re-sent, and the value drops off `/admin/ontology/unmapped` at the next run that
+heard from every source. A file that fails its checks stops that sync before its first patient with
+every problem in `failure` (section 10); fix it in a pull request, and the catalogue is untouched
+meanwhile.
+
+### Deploying the mapping file (#176)
+
+The first deploy with the mapping file replaces the C# rules it carries over, and is meant to change
+no published row. To check that, sync once on the old version, deploy, and sync again:
+
+```bash
+curl -X POST http://127.0.0.1:8003/admin/sync     # on the old version; wait for it to finish
+git pull && docker compose -f compose.uploader.yml up -d --build
+curl -X POST http://127.0.0.1:8003/admin/sync     # wait, then:
+curl -s http://127.0.0.1:8003/admin/sync
+```
+
+The second run should upload nothing (`uploaded` at `0`, with nothing changed in the sources between
+the two), have `failure` null and `mapping_file_source` `mmci`, and leave `unmapped` where it was. A
+row uploaded is a value the file answers differently from the old rules: look its field up in the
+warning log and on `/admin/ontology/unmapped`, and fix the file. The migration adds the
+`sync_run_mapping_file` table and touches nothing else.
 
 ### The schedule, and why it runs in-process
 
@@ -434,6 +488,16 @@ file failed.** The mount of `extraction-files/mmci.json` is wrong, or the file i
 pass its load checks against the API's target schema - every failed check is listed. Nothing was read, and
 the stored patients are unchanged. Check with
 `docker compose -f compose.biobank.yml exec biobank-api ls -l /data/extraction-files`.
+
+**`uploader` exits at startup with `UPLOADER_MAPPING_FILE is not set`.** The compose file in this
+checkout predates the mapping file, or the environment was overridden. `compose.uploader.yml` sets it
+and mounts `mapping-files/`; check with `docker compose -f compose.uploader.yml config`.
+
+**`last_run.failure` reads `Cannot load the mapping file: ...`.** `mapping file not found: ...` means
+the mount is wrong - check with `docker compose -f compose.uploader.yml exec uploader ls -l
+/data/mapping-files`. Anything else names every check the file in this checkout failed, each with the
+path to where it sits. The sync stopped before its first patient, so the catalogue and the unmapped
+list are unchanged; fix the file in a pull request and pull it (section 8).
 
 **The sequencing ingest starts and never finishes.** The `/muni-sc` trees are NFSv3 and their lock
 manager does not answer, so a file open blocks forever with no timeout and no error.

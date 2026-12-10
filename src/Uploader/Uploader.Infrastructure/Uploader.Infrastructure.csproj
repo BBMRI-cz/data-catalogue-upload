@@ -13,10 +13,17 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="JsonSchema.Net" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="Microsoft.Extensions.Options" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The mapping file's JSON Schema, the first check a mapping file passes when a sync loads it. The
+         mapping file's own $schema points here, so an editor checks the file while it is written. -->
+    <EmbeddedResource Include="MappingFiles\mapping-file.schema.json" LogicalName="mapping-file.schema.json" />
   </ItemGroup>
 
 </Project>

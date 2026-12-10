@@ -3,7 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Uploader.Application.Abstractions;
-using Uploader.Application.Mapping;
+using Uploader.Infrastructure.MappingFiles;
 using Uploader.Infrastructure.Configuration;
 using Uploader.Infrastructure.Http;
 using Uploader.Infrastructure.Persistence;
@@ -35,9 +35,12 @@ public static class DependencyInjection
 
         services.AddSingleton(new CatalogueStudy(options.CatalogueStudyId, options.CatalogueStudyName));
 
-        // Today's hand-written rules stand in for the ontology-mapping student's approved table.
-        // Switching to it is a swap of this one registration; see docs/ontology-mapping.md.
-        services.AddSingleton<IMappingTable, RuleMappingTable>();
+        // The mapping file on disk stands in for the approval tool: read fresh at every sync, so a
+        // change merged and pulled reaches the next one. See docs/ontology-mapping.md.
+        var mappingFile = options.MappingFile ?? throw new InvalidOperationException(
+            "UPLOADER_MAPPING_FILE is not set: the uploader resolves ontology terms through the mapping file, "
+            + "and needs its path (mapping-files/mmci.json for MMCI).");
+        services.AddSingleton<IMappingFileProvider>(new MappingFileOnDisk(mappingFile));
 
         services.AddScoped<ISyncStateRepository, SyncStateRepository>();
         services.AddScoped<ISyncRunRepository, SyncRunRepository>();

@@ -10,6 +10,12 @@ public interface ISyncRunRepository
     /// </summary>
     Task StartAsync(string runId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Record the mapping file the started run loaded, as it loads it, so a run cut short still says
+    /// which mappings it published with. A run that never loads one records none.
+    /// </summary>
+    Task RecordMappingFileAsync(string runId, MappingFileIdentity mappingFile, CancellationToken cancellationToken);
+
     /// <summary>Record the started run as finished, with its summary counts.</summary>
     Task FinishAsync(RunCatalogueSyncCommandResult result, CancellationToken cancellationToken);
 

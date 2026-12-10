@@ -5,9 +5,9 @@ namespace Uploader.IntegrationTests;
 
 /// <summary>
 /// Small hand-written stand-ins for the catalogue's live term lists, holding the terms the recorded
-/// biobank and sequencing responses resolve to under today's rules. The recorded NextSeq run's kits
-/// (<c>TSO500 DNA</c>, <c>TSO500</c>) are deliberately not here, so a kit that is not a term is seen
-/// leaving the payload.
+/// biobank and sequencing responses resolve to through the repository's mapping file. The recorded
+/// NextSeq run's kits (<c>TSO500 DNA</c>, <c>TSO500</c>) are deliberately not here, so a kit that is
+/// not a term is seen leaving the payload.
 /// </summary>
 internal static class LiveTerms
 {
@@ -50,6 +50,6 @@ internal static class LiveTerms
         lists[OntologyFields.SequencingMethod] = new HashSet<string> { "Illumina Sequencing" };
         lists[OntologyFields.DataFormatsStored] = new HashSet<string> { "BAI", "BAM", "PDF", "VCF" };
         lists[OntologyFields.ReferenceGenomeUsed] = new HashSet<string> { "GRCh37" };
-        return new TermResolver(new TermLists(lists), new RuleMappingSnapshot());
+        return new TermResolver(new TermLists(lists), MmciMappingFile.Load());
     }
 }

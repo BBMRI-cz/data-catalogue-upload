@@ -59,4 +59,14 @@ public static class OntologyFields
         DataFormatsStored,
         ReferenceGenomeUsed,
     ];
+
+    /// <summary>
+    /// The fields whose value the uploader computes rather than translates - availability from the
+    /// units left, the sequencing method a constant. Their value is only checked against the live list,
+    /// so the mapping file has no entries for them.
+    /// </summary>
+    public static readonly IReadOnlyList<OntologyField> Computed = [Availability, SequencingMethod];
+
+    /// <summary>The 16 fields whose values are looked up, which the mapping file may hold entries for.</summary>
+    public static readonly IReadOnlyList<OntologyField> LookedUp = [.. All.Except(Computed)];
 }

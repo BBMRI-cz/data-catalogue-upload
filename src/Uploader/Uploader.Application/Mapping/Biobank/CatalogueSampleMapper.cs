@@ -107,7 +107,7 @@ public static class CatalogueSampleMapper
 
     /// <summary>
     /// <c>Biospecimens.Availability</c>, worked out from the count of units still on the shelf rather
-    /// than translated, so it is ours to compute and not the mapping table's. The export distinguishes
+    /// than translated, so it is ours to compute and not the mapping file's. The export distinguishes
     /// only "some left" from "none left", so Reserved and Destroyed never apply. The term still goes
     /// through the resolver, so a catalogue that drops one shows it as unmapped.
     /// </summary>

@@ -24,7 +24,7 @@ public sealed class UnmappedListTests
         new(
             source,
             catalogue ?? new FakeCatalogueGateway(),
-            new RuleMappingTable(),
+            new FakeMappingFileProvider(),
             new InMemorySyncStateRepository(),
             runs ?? new FakeSyncRunRepository(),
             unmapped,
@@ -84,7 +84,7 @@ public sealed class UnmappedListTests
     }
 
     /// <summary>
-    /// An unmapped material code is keyed exactly as the mapping table looks it up - field, value and
+    /// An unmapped material code is keyed exactly as the mapping file looks it up - field, value and
     /// sample type - so its context can be copied into an entry as it is. The biobank's label for the code
     /// rides beside the key as a hint, never in it: two samples that label one code differently still
     /// hold one value, whose count is both samples' rows and whose hint is the first label met.
@@ -158,7 +158,7 @@ public sealed class UnmappedListTests
     /// <summary>
     /// The run summary says how many distinct values went unmapped, so a mapping gap shows in
     /// <c>GET /admin/sync</c> without reading the logs. Distinct is per field, value and context: one
-    /// unknown tissue code misses in two columns and is two values.
+    /// unknown tissue code misses in all four of its columns and is four values.
     /// </summary>
     [Fact]
     public async Task TheRunSummaryCountsTheDistinctValuesLeftUnmapped()
@@ -173,9 +173,9 @@ public sealed class UnmappedListTests
 
         var result = await Run(CreateHandler(source, new FakeUnmappedValueRepository(), runs));
 
-        // 'x' once, and '9' as Material.pathologicalState and as Biospecimens.storageConditions.
-        Assert.Equal(3, result.Value.Unmapped);
-        Assert.Equal(3, runs.Finished!.Unmapped);
+        // 'x' once, and '9' in each of its four columns: nothing matches a code no entry lists.
+        Assert.Equal(5, result.Value.Unmapped);
+        Assert.Equal(5, runs.Finished!.Unmapped);
     }
 
     /// <summary>

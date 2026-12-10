@@ -25,6 +25,18 @@ public sealed class UploaderDbContext : DbContext
         {
             builder.ToTable("sync_run");
             builder.HasKey(run => run.Id);
+            builder.HasOne(run => run.MappingFile)
+                .WithOne()
+                .HasForeignKey<SyncRunMappingFileEntity>(mappingFile => mappingFile.SyncRunId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Keyed on the run, which makes it one-to-one: a run that loaded the mapping file has a row, one
+        // that stopped before loading it none.
+        modelBuilder.Entity<SyncRunMappingFileEntity>(builder =>
+        {
+            builder.ToTable("sync_run_mapping_file");
+            builder.HasKey(mappingFile => mappingFile.SyncRunId);
         });
 
         modelBuilder.Entity<PatientSyncStateEntity>(builder =>
@@ -96,7 +108,7 @@ public sealed class UploaderDbContext : DbContext
         {
             builder.ToTable("unmapped_value");
 
-            // The mapping table's own key: one value can be unmapped in two fields, or in two contexts.
+            // A mapping-file entry's own key: one value can be unmapped in two fields, or in two contexts.
             // The label is a hint beside the key and never part of it.
             builder.HasKey(value => new { value.Field, value.Value, value.Context });
         });

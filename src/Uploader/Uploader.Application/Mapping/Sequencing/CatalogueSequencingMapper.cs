@@ -41,7 +41,7 @@ namespace Uploader.Application.Mapping;
 /// platform, the instrument serial, each of the analysis's file roles and the
 /// pipeline's reference-genome alias, all with an empty <see cref="TermContext"/>. The star is the one
 /// thing read here, because it decides which gene list a symbol is placed in; taking it off is the
-/// mapping table's job. The sequencing method is computed rather than served
+/// gene-star code rule's job. The sequencing method is computed rather than served
 /// (<see cref="SequencingMapping.SequencingMethod"/>) and only checked against the live list. A value
 /// the resolver cannot place is left out of a row that still goes out.
 /// </para>
@@ -141,7 +141,7 @@ public static class CatalogueSequencingMapper
     /// ("Genes (*all coding regions covered)"), and the sequencing API keeps the star in the symbol.
     /// That placement is ours: a starred gene is fully sequenced, the rest partially. The symbol goes to
     /// the resolver as served, star and all - <c>BRCA1*</c> is not an HGNC term, and taking the star
-    /// off is the mapping table's job. A list left empty is left out of the row.
+    /// off is the gene-star code rule's job. A list left empty is left out of the row.
     /// </summary>
     private static (IReadOnlyList<string>? Fully, IReadOnlyList<string>? Partially) SplitGenes(
         IReadOnlyList<string>? genes,
@@ -173,8 +173,9 @@ public static class CatalogueSequencingMapper
             SequencingDate = runSample.RunDate,
             SequencingPlatform = terms.Resolve(OntologyFields.SequencingPlatform, runSample.Platform, misses),
 
-            // The model is resolved from the serial: the sequencing API serves no model, and only the
-            // serial's prefix tells a NextSeq 500 from a 550.
+            // The model is resolved from the serial, which the mapping file lists instrument by
+            // instrument: the sequencing API serves no model, and the folder a run is filed under
+            // (NextSeq) does not tell a NextSeq 500 from a 550.
             SequencingInstrumentModel = terms.Resolve(
                 OntologyFields.SequencingInstrumentModel, runSample.InstrumentId, misses),
             SequencingMethod = terms.Resolve(

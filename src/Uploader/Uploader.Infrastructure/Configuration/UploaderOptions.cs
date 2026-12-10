@@ -51,12 +51,19 @@ public sealed class UploaderOptions
     /// </summary>
     public string PseudonymPrefix { get; init; } = "mmci";
 
+    /// <summary>
+    /// The mapping file every sync resolves ontology terms through (<c>UPLOADER_MAPPING_FILE</c>), or
+    /// null when unset or blank - which stops the host starting. <c>mapping-files/mmci.json</c> for MMCI.
+    /// </summary>
+    public string? MappingFile { get; init; }
+
     public string ConnectionString =>
         $"Host={PostgresHost};Port={PostgresPort};Database={PostgresDb};Username={PostgresUser};Password={PostgresPassword}";
 
     public static UploaderOptions FromConfiguration(IConfiguration configuration)
     {
         var defaults = new UploaderOptions();
+        var mappingFile = configuration["UPLOADER_MAPPING_FILE"];
         return new UploaderOptions
         {
             PostgresUser = configuration["POSTGRES_USER"] ?? defaults.PostgresUser,
@@ -74,6 +81,7 @@ public sealed class UploaderOptions
             CatalogueStudyId = configuration["CATALOGUE_STUDY_ID"] ?? defaults.CatalogueStudyId,
             CatalogueStudyName = configuration["CATALOGUE_STUDY_NAME"] ?? defaults.CatalogueStudyName,
             PseudonymPrefix = configuration["PSEUDONYM_PREFIX"] ?? defaults.PseudonymPrefix,
+            MappingFile = string.IsNullOrWhiteSpace(mappingFile) ? null : mappingFile.Trim(),
         };
     }
 

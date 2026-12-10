@@ -64,10 +64,15 @@ Because Domain and Application have no I/O, reproduce most bugs as **pure unit t
   the handler sends (`PayloadFingerprint` in the sync handler), so a value that never reaches that row - dropped
   or left `null` by its mapper - won't trigger an UPDATE.
 - **A term missing from a published row** is usually an unmapped value, not a lost one: the resolver leaves a
-  value out when it is neither a live term nor answered by the mapping table, and logs one
-  `No term for <Table.column> '<value>'` warning per distinct value per run. The warning says whether the
-  mapping table had no answer (add a rule to `RuleMappingSnapshot`) or answered a term the live list lacks (the
+  value out when it is neither a live term nor answered by the mapping file or a code rule, and logs one
+  `No term for <Table.column> '<value>'` warning per distinct value per run. The warning says whether
+  neither had an answer (add an entry to `mapping-files/mmci.json` - spelled exactly as served, case and all),
+  or the mapping file or a code rule answered a term the live list lacks (a typo in the entry's `term`, or the
   catalogue dropped or renamed it). See `docs/ontology-mapping.md`.
+- **A run that ends before any patient with `Cannot load the mapping file: ...`** names every problem
+  `mapping-files/mmci.json` has, each with its path (`fields.Material.materialType[2]: ...`), or the path
+  `UPLOADER_MAPPING_FILE` names that has no file. `MappingFileCheckTests` has a case per check, and
+  `dotnet test tests/Uploader.IntegrationTests` loads the repository's file.
 - **A run that ends before any patient with a term-list `failure`** means a field in `OntologyFields` is not an
   ontology column in the live schema (renamed, or turned into text) or the catalogue could not be read. It
   stops on purpose: going on would erase that field's published terms.

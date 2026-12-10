@@ -148,31 +148,20 @@ internal sealed class FakeCatalogueGateway : ICatalogueGateway
 }
 
 /// <summary>
-/// A mapping table a test writes its answers into. Anything it was not told is not found, so a test
-/// states exactly what the table knows.
+/// Hands each run the mapping file a test supplies - <see cref="MappingFiles.Today"/> unless told
+/// otherwise - or the errors it cannot be loaded with. A test swaps <see cref="File"/> between runs, as a
+/// merged change reaches the next sync.
 /// </summary>
-internal sealed class FakeMappingTable : IMappingTable, IMappingSnapshot
+internal sealed class FakeMappingFileProvider : IMappingFileProvider
 {
-    public Dictionary<(OntologyField Field, string Value), MappingAnswer> Answers { get; } = [];
+    public FakeMappingFileProvider(MappingFile? file = null) => File = file ?? MappingFiles.Today;
 
-    /// <summary>
-    /// Every lookup, in order, with the context it was asked in, so a test can tell whether the table
-    /// was asked at all and about what.
-    /// </summary>
-    public List<(OntologyField Field, string Value, TermContext Context)> Lookups { get; } = [];
+    public MappingFile File { get; set; }
 
-    public Error? LoadError { get; init; }
+    public List<Error>? LoadErrors { get; init; }
 
-    public Task<ErrorOr<IMappingSnapshot>> LoadAsync(CancellationToken cancellationToken) =>
-        Task.FromResult(LoadError is { } error
-            ? (ErrorOr<IMappingSnapshot>)error
-            : ErrorOrFactory.From<IMappingSnapshot>(this));
-
-    public MappingAnswer Lookup(OntologyField field, string value, TermContext context)
-    {
-        Lookups.Add((field, value, context));
-        return Answers.GetValueOrDefault((field, value), MappingAnswer.NotFound);
-    }
+    public Task<ErrorOr<MappingFile>> LoadAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(LoadErrors is { } errors ? (ErrorOr<MappingFile>)errors : File);
 }
 
 /// <summary>Keeps what was logged, so a test can assert on what a run reports and how often.</summary>
@@ -290,9 +279,17 @@ internal sealed class FakeSyncRunRepository : ISyncRunRepository
 
     public RunCatalogueSyncCommandResult? Finished { get; private set; }
 
+    public MappingFileIdentity? MappingFile { get; private set; }
+
     public Task StartAsync(string runId, CancellationToken cancellationToken)
     {
         Started = runId;
+        return Task.CompletedTask;
+    }
+
+    public Task RecordMappingFileAsync(string runId, MappingFileIdentity mappingFile, CancellationToken cancellationToken)
+    {
+        MappingFile = mappingFile;
         return Task.CompletedTask;
     }
 

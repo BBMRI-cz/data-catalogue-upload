@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mapping file",
+  "description": "How one source's values become ontology terms in the data catalogue: for each field the uploader looks up, the values decided on and what each means. The uploader's code decides each field's key; the file supplies the answers. docs/ontology-mapping.md describes every property; the uploader checks the file against this schema when a sync loads it.",
+  "type": "object",
+  "required": ["format_version", "source", "fields"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "Where this schema is, so an editor can check and complete the file. The uploader ignores it.",
+      "type": "string"
+    },
+    "format_version": {
+      "description": "The version of this format the file is written in. The uploader reads 1, and refuses any other.",
+      "const": 1
+    },
+    "source": {
+      "description": "Whose values the file maps, named in the run log: lowercase letters and digits, in words joined by single hyphens, such as mmci.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "fields": {
+      "description": "The entries of each field, by the field's catalogue table and column as the unmapped list writes them. Only the fields the uploader looks up: availability and the sequencing method are computed, not looked up.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Personal.genderAtBirth": { "$ref": "#/$defs/entries" },
+        "Personal.primaryAffiliatedInstitute": { "$ref": "#/$defs/entries" },
+        "Clinical.diagnosis": { "$ref": "#/$defs/entries" },
+        "Material.materialType": { "$ref": "#/$defs/materialEntries" },
+        "Material.pathologicalState": { "$ref": "#/$defs/materialEntries" },
+        "Biospecimens.biospecimenForm": { "$ref": "#/$defs/materialEntries" },
+        "Biospecimens.storageConditions": { "$ref": "#/$defs/materialEntries" },
+        "Biospecimens.managingBiobank": { "$ref": "#/$defs/entries" },
+        "SamplePreparation.libraryPreparationKit": { "$ref": "#/$defs/entries" },
+        "SamplePreparation.targetEnrichmentKit": { "$ref": "#/$defs/entries" },
+        "SamplePreparation.fullySequencedGenes": { "$ref": "#/$defs/entries" },
+        "SamplePreparation.partiallySequencedGenes": { "$ref": "#/$defs/entries" },
+        "Sequencing.sequencingPlatform": { "$ref": "#/$defs/entries" },
+        "Sequencing.sequencingInstrumentModel": { "$ref": "#/$defs/entries" },
+        "Analysis.dataFormatsStored": { "$ref": "#/$defs/entries" },
+        "Analysis.referenceGenomeUsed": { "$ref": "#/$defs/entries" }
+      }
+    }
+  },
+  "$defs": {
+    "entries": {
+      "description": "A field looked up by its value alone.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    },
+    "materialEntries": {
+      "description": "A field a biobank material code fills, looked up by the code and its sample type.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/materialEntry" }
+    },
+    "entry": {
+      "description": "One decision: the values it lists, and the one answer they share.",
+      "type": "object",
+      "required": ["values", "decision"],
+      "additionalProperties": false,
+      "properties": {
+        "values": { "$ref": "#/$defs/values" },
+        "decision": { "$ref": "#/$defs/decision" },
+        "term": { "$ref": "#/$defs/term" },
+        "about": { "$ref": "#/$defs/about" }
+      },
+      "allOf": [{ "$ref": "#/$defs/answer" }]
+    },
+    "materialEntry": {
+      "description": "One decision about material codes of one sample type: the codes it lists, and the one answer they share.",
+      "type": "object",
+      "required": ["sample_type", "values", "decision"],
+      "additionalProperties": false,
+      "properties": {
+        "sample_type": {
+          "description": "The biobank's sample type, which says which code list the codes are from.",
+          "enum": ["tissue", "serum", "genome"]
+        },
+        "values": { "$ref": "#/$defs/values" },
+        "decision": { "$ref": "#/$defs/decision" },
+        "term": { "$ref": "#/$defs/term" },
+        "about": { "$ref": "#/$defs/about" }
+      },
+      "allOf": [{ "$ref": "#/$defs/answer" }]
+    },
+    "values": {
+      "description": "The values the entry decides on, exactly as the source serves them: matched case-sensitively after the served value is trimmed, so each is written without surrounding whitespace. A value appears at most once per field and sample type.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^(\\S([\\s\\S]*\\S)?)?$"
+      }
+    },
+    "decision": {
+      "description": "term: the values mean the entry's term. no_term: they have no term on purpose, and the field is left out.",
+      "enum": ["term", "no_term"]
+    },
+    "term": {
+      "description": "The ontology term the values mean, spelled exactly as the catalogue's term list spells it.",
+      "type": "string",
+      "minLength": 1
+    },
+    "about": {
+      "description": "Why the entry decides as it does, for a reviewer. Required on a no_term entry. The uploader ignores it.",
+      "type": "string",
+      "minLength": 1
+    },
+    "answer": {
+      "allOf": [
+        {
+          "if": { "required": ["decision"], "properties": { "decision": { "const": "term" } } },
+          "then": { "required": ["term"] }
+        },
+        {
+          "if": { "required": ["decision"], "properties": { "decision": { "const": "no_term" } } },
+          "then": { "required": ["about"], "properties": { "term": false } }
+        }
+      ]
+    }
+  }
+}
