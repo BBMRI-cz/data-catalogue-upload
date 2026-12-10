@@ -54,7 +54,9 @@ public sealed record SyncStatusResponse(bool Running, SyncRunResponse? LastRun);
 /// <summary>
 /// One sync run. <c>finished_at</c> is null while it runs, and stays null if it never finished;
 /// <c>failure</c> says why a run ended before syncing anything; <c>unmapped</c> is how many distinct
-/// values it left unmapped, which <c>GET /admin/ontology/unmapped</c> lists.
+/// values it left unmapped, which <c>GET /admin/ontology/unmapped</c> lists; <c>mapping_file_hash</c>
+/// and <c>mapping_file_source</c> say which mapping file it resolved terms through - the sha256 of its
+/// bytes and its <c>source</c> - and are null for a run that stopped before loading it.
 /// </summary>
 public sealed record SyncRunResponse(
     string RunId,
@@ -68,7 +70,9 @@ public sealed record SyncRunResponse(
     int Skipped,
     int Failed,
     int SourceUnavailable,
-    int Unmapped);
+    int Unmapped,
+    string? MappingFileHash,
+    string? MappingFileSource);
 
 /// <summary>
 /// One item of <c>GET /admin/ontology/unmapped</c>, in the exchange format proposed to the

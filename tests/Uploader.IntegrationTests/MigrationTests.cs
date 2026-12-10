@@ -78,4 +78,18 @@ public sealed class MigrationTests
 
         Assert.Equal(4, latest!.Unmapped);
     }
+
+    [Fact]
+    public async Task TheMigratedSchemaHoldsTheRunsMappingFile()
+    {
+        using var db = new SqliteDatabase();
+        var runs = new SyncRunRepository(db.NewMigratedContext(), new SettableClock(Now));
+        await runs.StartAsync("run-1", default);
+        await runs.RecordMappingFileAsync("run-1", new MappingFileIdentity("mmci", "5e1f"), default);
+        await runs.FinishAsync(new RunCatalogueSyncCommandResult("run-1"), default);
+
+        var latest = await new SyncRunRepository(db.NewMigratedContext(), TimeProvider.System).GetLatestAsync(default);
+
+        Assert.Equal(new MappingFileIdentity("mmci", "5e1f"), latest!.MappingFile);
+    }
 }

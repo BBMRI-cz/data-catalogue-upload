@@ -290,9 +290,17 @@ internal sealed class FakeSyncRunRepository : ISyncRunRepository
 
     public RunCatalogueSyncCommandResult? Finished { get; private set; }
 
+    public MappingFileIdentity? MappingFile { get; private set; }
+
     public Task StartAsync(string runId, CancellationToken cancellationToken)
     {
         Started = runId;
+        return Task.CompletedTask;
+    }
+
+    public Task RecordMappingFileAsync(string runId, MappingFileIdentity mappingFile, CancellationToken cancellationToken)
+    {
+        MappingFile = mappingFile;
         return Task.CompletedTask;
     }
 

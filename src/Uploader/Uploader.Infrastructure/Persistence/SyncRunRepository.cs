@@ -23,6 +23,24 @@ internal sealed class SyncRunRepository : ISyncRunRepository
         await _context.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task RecordMappingFileAsync(
+        string runId,
+        MappingFileIdentity mappingFile,
+        CancellationToken cancellationToken)
+    {
+        var run = await _context.SyncRuns.FindAsync([runId], cancellationToken)
+            ?? throw new InvalidOperationException($"Sync run {runId} loaded a mapping file without being started.");
+
+        run.MappingFile = new SyncRunMappingFileEntity
+        {
+            SyncRunId = run.Id,
+            FileHash = mappingFile.Hash,
+            Source = mappingFile.Source,
+        };
+
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task FinishAsync(RunCatalogueSyncCommandResult result, CancellationToken cancellationToken)
     {
         var run = await _context.SyncRuns.FindAsync([result.RunId], cancellationToken)
@@ -47,7 +65,10 @@ internal sealed class SyncRunRepository : ISyncRunRepository
         // ponytail: ordered in memory because SQLite, the test engine, cannot ORDER BY a
         // DateTimeOffset. A run is a few rows a week, so reading them all stays cheap; order in SQL
         // (via a sortable column) if the table ever grows large.
-        var runs = await _context.SyncRuns.AsNoTracking().ToListAsync(cancellationToken);
+        var runs = await _context.SyncRuns
+            .AsNoTracking()
+            .Include(run => run.MappingFile)
+            .ToListAsync(cancellationToken);
         var run = runs.MaxBy(entity => entity.StartedAt);
 
         return run is null ? null : ToSyncRun(run);
@@ -65,5 +86,6 @@ internal sealed class SyncRunRepository : ISyncRunRepository
         run.SkippedCount,
         run.FailedCount,
         run.SourceUnavailableCount,
-        run.UnmappedCount);
+        run.UnmappedCount,
+        run.MappingFile is { } mappingFile ? new MappingFileIdentity(mappingFile.Source, mappingFile.FileHash) : null);
 }

@@ -22,5 +22,7 @@ internal static class SyncStatusResponseMapper
         run.Skipped,
         run.Failed,
         run.SourceUnavailable,
-        run.Unmapped);
+        run.Unmapped,
+        run.MappingFile?.Hash,
+        run.MappingFile?.Source);
 }
