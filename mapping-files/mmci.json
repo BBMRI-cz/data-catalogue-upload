@@ -1,0 +1,204 @@
+{
+  "$schema": "../src/Uploader/Uploader.Infrastructure/MappingFiles/mapping-file.schema.json",
+  "format_version": 1,
+  "source": "mmci",
+  "fields": {
+    "Personal.genderAtBirth": [
+      { "values": ["female"], "decision": "term", "term": "assigned female at birth" },
+      { "values": ["male"], "decision": "term", "term": "assigned male at birth" }
+    ],
+    "Personal.primaryAffiliatedInstitute": [
+      { "values": ["MOU", "MMCI"], "decision": "term", "term": "Masaryk Memorial Cancer Institute" },
+      { "values": ["BBM"], "decision": "term", "term": "Bank of Biological Material, Masaryk Memorial Cancer Institute" }
+    ],
+    "Material.materialType": [
+      {
+        "sample_type": "tissue",
+        "values": ["1", "2", "3", "4", "5", "53", "54", "55", "56"],
+        "decision": "term",
+        "term": "Solid Tissue Specimen"
+      },
+      {
+        "sample_type": "tissue",
+        "values": ["7"],
+        "decision": "term",
+        "term": "Peripheral Blood",
+        "about": "Peripheral blood mononuclear cells are filed as tissue, but they were drawn, not excised."
+      },
+      {
+        "sample_type": "serum",
+        "values": ["C", "K", "L", "PD", "S", "SD", "T"],
+        "decision": "term",
+        "term": "Peripheral Blood",
+        "about": "Every serum and plasma code is a blood draw; which fraction was kept is Biospecimens.biospecimenForm's to say."
+      },
+      {
+        "sample_type": "serum",
+        "values": ["PR"],
+        "decision": "no_term",
+        "about": "A primary cell culture is grown, not collected from the patient."
+      },
+      { "sample_type": "genome", "values": ["PK", "PS", "gD"], "decision": "term", "term": "Peripheral Blood" }
+    ],
+    "Material.pathologicalState": [
+      {
+        "sample_type": "tissue",
+        "values": ["1", "2", "53", "55"],
+        "decision": "term",
+        "term": "Tumor",
+        "about": "Malignant tumour and metastasis, plain and in RNAlater."
+      },
+      {
+        "sample_type": "tissue",
+        "values": ["4", "54"],
+        "decision": "term",
+        "term": "Normal",
+        "about": "Healthy tissue, plain and in RNAlater."
+      },
+      {
+        "sample_type": "tissue",
+        "values": ["3", "56"],
+        "decision": "no_term",
+        "about": "Benign tumour: the ontology offers only Normal, Tumor, Organoid and Tumoroid, and calling it Tumor would assert a malignancy the biobank did not record."
+      },
+      {
+        "sample_type": "tissue",
+        "values": ["5"],
+        "decision": "no_term",
+        "about": "Premalignant tissue: the ontology offers only Normal, Tumor, Organoid and Tumoroid, and calling it Tumor would assert a malignancy the biobank did not record."
+      },
+      {
+        "sample_type": "tissue",
+        "values": ["7"],
+        "decision": "no_term",
+        "about": "Peripheral blood mononuclear cells come from a blood draw, which records no pathological state."
+      },
+      {
+        "sample_type": "serum",
+        "values": ["C", "K", "L", "PD", "PR", "S", "SD", "T"],
+        "decision": "no_term",
+        "about": "A blood draw records no pathological state."
+      },
+      {
+        "sample_type": "genome",
+        "values": ["PK", "PS", "gD"],
+        "decision": "no_term",
+        "about": "A blood draw records no pathological state."
+      }
+    ],
+    "Biospecimens.biospecimenForm": [
+      {
+        "sample_type": "tissue",
+        "values": ["1", "2", "3", "4", "5", "53", "54", "55", "56"],
+        "decision": "term",
+        "term": "Frozen Tissue",
+        "about": "The export carries a freeze time for every tissue sample."
+      },
+      {
+        "sample_type": "tissue",
+        "values": ["7"],
+        "decision": "no_term",
+        "about": "Mononuclear cells are not a form the ontology lists."
+      },
+      {
+        "sample_type": "serum",
+        "values": ["C", "K", "L", "PD", "S", "SD", "T"],
+        "decision": "term",
+        "term": "Serum or Plasma",
+        "about": "The codes differ in anticoagulant and stabiliser, which the ontology does not tell apart below Serum or Plasma."
+      },
+      {
+        "sample_type": "serum",
+        "values": ["PR"],
+        "decision": "no_term",
+        "about": "Primary cell cultures are not a form the ontology lists."
+      },
+      { "sample_type": "genome", "values": ["gD"], "decision": "term", "term": "Blood DNA" },
+      { "sample_type": "genome", "values": ["PK", "PS"], "decision": "term", "term": "Whole Blood" }
+    ],
+    "Biospecimens.storageConditions": [
+      {
+        "sample_type": "tissue",
+        "values": ["1", "2", "3", "4", "5", "7"],
+        "decision": "term",
+        "term": "Cryotube 1–2mL Programmable freezing to <-135°C",
+        "about": "The ontology names a tube and a temperature together and the export names neither: this is the previous uploader's mapping from the material code (miseq_sample_metadata_collector.py). The term has an en dash, not a hyphen."
+      },
+      {
+        "sample_type": "tissue",
+        "values": ["53", "54", "55", "56"],
+        "decision": "no_term",
+        "about": "RNAlater tissue: the previous uploader deliberately named no tube for it."
+      },
+      {
+        "sample_type": "serum",
+        "values": ["C", "K", "L", "PD", "PR", "SD", "T"],
+        "decision": "term",
+        "term": "Cryotube 1–2mL Programmable freezing to <-135°C",
+        "about": "The previous uploader's mapping from the material code. Serum S has no entry: nobody has named a tube for it yet."
+      },
+      {
+        "sample_type": "genome",
+        "values": ["PK", "gD"],
+        "decision": "term",
+        "term": "PP tube 0.5–2mL (-35) to (-18)°C",
+        "about": "The previous uploader's mapping from the material code. Genome PS has no entry: nobody has named a tube for it yet."
+      }
+    ],
+    "Biospecimens.managingBiobank": [
+      { "values": ["MOU", "MMCI"], "decision": "term", "term": "Masaryk Memorial Cancer Institute" },
+      { "values": ["BBM"], "decision": "term", "term": "Bank of Biological Material, Masaryk Memorial Cancer Institute" }
+    ],
+    "Sequencing.sequencingPlatform": [
+      { "values": ["Illumina"], "decision": "term", "term": "Illumina platform" },
+      { "values": ["Ion Torrent"], "decision": "term", "term": "Ion Torrent platform" },
+      { "values": ["PacBio"], "decision": "term", "term": "PacBio platform" }
+    ],
+    "Sequencing.sequencingInstrumentModel": [
+      {
+        "values": ["M02340", "M06090"],
+        "decision": "term",
+        "term": "MiSeq",
+        "about": "Each value is one instrument's serial number, served as the run's instrument_id; an M0 serial is a MiSeq. A new instrument needs an entry of its own."
+      },
+      {
+        "values": ["NB501229", "NS500448", "NS500595"],
+        "decision": "term",
+        "term": "NextSeq 500",
+        "about": "NS500 and NB501 serials are NextSeq 500s. The folder a run is filed under says only NextSeq, and the ontology tells the 500 from the 550."
+      },
+      {
+        "values": ["NB551307", "NB551575", "NB552710"],
+        "decision": "term",
+        "term": "Illumina NextSeq 550",
+        "about": "NB55 serials are NextSeq 550s."
+      }
+    ],
+    "Analysis.dataFormatsStored": [
+      { "values": ["fastq"], "decision": "term", "term": "FASTQ" },
+      { "values": ["bam"], "decision": "term", "term": "BAM" },
+      { "values": ["bam_index"], "decision": "term", "term": "BAI" },
+      { "values": ["vcf", "vcf_filtered"], "decision": "term", "term": "VCF" },
+      {
+        "values": ["coverage_report", "summary_report", "variant_report"],
+        "decision": "term",
+        "term": "PDF",
+        "about": "A role names what the file is for and the ontology what it is encoded as; every report is a PDF."
+      },
+      {
+        "values": ["other"],
+        "decision": "no_term",
+        "about": "The sequencing API's escape hatch for an artifact it does not recognise, which says nothing about how the file is encoded."
+      }
+    ],
+    "Analysis.referenceGenomeUsed": [
+      {
+        "values": ["hg19", "v37"],
+        "decision": "term",
+        "term": "GRCh37",
+        "about": "Pipelines write the hg alias; an extraction file picks the build out of NextGENe's reference path (Human_v37p10_dbsnp135) as v37. GRCh37 itself is a live term and needs no entry."
+      },
+      { "values": ["hg38", "v38"], "decision": "term", "term": "GRCh38" }
+    ]
+  }
+}
