@@ -5,7 +5,7 @@ services it reads from. The solution is [`DataCatalogueUpload.slnx`](DataCatalog
 
 | Service | Projects | What it is |
 |---------|----------|------------|
-| uploader | [`src/Uploader`](src/Uploader) | Sync service: on an in-process Quartz schedule (and on demand), aggregates per-patient data from the source APIs and saves it into a MOLGENIS EMX2 catalogue. |
+| uploader | [`src/Uploader`](src/Uploader) | Sync service: on an in-process Quartz schedule (and on demand), aggregates per-patient data from the source APIs and saves it into a MOLGENIS EMX2 catalogue, resolving ontology terms through MMCI's mapping file (`mapping-files/`). |
 | biobank_api | [`src/BiobankApi`](src/BiobankApi) | Source API service: parses biobank XML exports and serves the patient/sample/clinical endpoints the uploader consumes. |
 | sequencing_api | [`src/SequencingApi`](src/SequencingApi) | Source API service for sequencing data (domain model landed; persistence and endpoints land with #55/#58). Same Clean Architecture layering and in-process Quartz ingestion as biobank_api. |
 | extraction engine | [`src/ExtractionEngine`](src/ExtractionEngine) | Not a service: the shared library that reads a source the way an extraction file says, against the target schema an API publishes. biobank_api and sequencing_api each serve their target schema at `GET /admin/extraction/schema`; biobank_api reads its exports' patients, samples and specimens only through the engine and MMCI's extraction file (`extraction-files/`). No domain, referenced only from an API's Infrastructure. |
@@ -42,8 +42,9 @@ curl http://localhost:8001/admin/extraction/gaps    # what the extraction file l
 # point the sync service at a catalogue: copy .env.example to .env and fill in CATALOGUE_TOKEN
 cp .env.example .env
 
-# run the sync service (syncs Mon/Wed/Fri 02:00 UTC), then sync now and check on it
-RUN_MIGRATIONS=true ASPNETCORE_URLS=http://localhost:8003 \
+# run the sync service (syncs Mon/Wed/Fri 02:00 UTC), then sync now and check on it; it resolves
+# ontology terms through a mapping file, and will not start without one
+RUN_MIGRATIONS=true ASPNETCORE_URLS=http://localhost:8003 UPLOADER_MAPPING_FILE=mapping-files/mmci.json \
   dotnet run --project src/Uploader/Uploader.Host
 curl -X POST http://localhost:8003/admin/sync       # 202: started in the background
 curl http://localhost:8003/admin/sync               # {"running": ..., "last_run": {...}}

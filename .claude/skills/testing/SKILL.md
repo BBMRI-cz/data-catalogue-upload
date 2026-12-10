@@ -14,16 +14,18 @@ tests/
 ├── BiobankApi.IntegrationTests      ApiTests, AdminEndpointTests, ExtractionSchemaEndpointTests, ExtractionSchemaPinTests, ExtractionPatientSourceTests (MMCI's extraction file through the engine-backed source over the recorded exports and inline ones: every patient's header, samples and specimens, value cleaning, birth-month spellings, malformed and refused records; a patient's weekly exports folded under accumulate, a repeated patient id refused under once, and the consent rule under both; the extraction report it carries), ExportSourceSelectionTests (the host registers the engine-backed source; no BIOBANK_EXTRACTION_FILE fails startup; ingests through the host), ExtractionGapsEndpointTests (an engine ingest, then the gap list and the hash; 404 before one), ScheduledIngestTests, IngestRunRepositoryTests, IngestRunMapperTests (the run log's rows: each gap at its position, read back in position order), IngestStatusResponseMapperTests, ExtractionGapsResponseMapperTests, RepositoryTests, MapperTests, MigrationTests
 ├── SequencingApi.UnitTests          DomainModelsTests, NormalizationTests (aggregates/factories; an analysis's file roles computed from its file names), Mmci*Tests (pure source parsers), SequencingExtractionSchemaTests (the embedded target schema loads; a broken one throws)
 ├── SequencingApi.IntegrationTests   ApiTests, SequencingEndpointTests (a held corpus saved through the real repositories, read back over GET /sequencing and /summary), SummaryEndpointTests (an empty database, an undated run), MapperTests (every stored field, the unserved ones included), IsolatedSaveTests (a bad record isolated, cancellation propagated), AdminEndpointTests, ExtractionSchemaEndpointTests, ExtractionSchemaPinTests (sequencing-api pinned to the EF Core model, the four computed columns named), ScheduledIngestTests, IngestRunRepositoryTests, IngestStatusResponseMapperTests, SummaryResponseMapperTests, MmciSequencingDataSourceTests, IngestEndToEndTests, MigrationTests
-├── Uploader.UnitTests               FingerprintSyncPlannerTests, FingerprintTests, CataloguePatientMapperTests, CatalogueSampleMapperTests, CatalogueSequencingMapperTests, UploaderMapperTests, UploaderMapperFieldParityTests, BiobankMappingTests, SequencingMappingTests, RunCatalogueSyncHandlerTests, TermResolutionTests, UnmappedListTests, RuleMappingTableTests
-├── Uploader.IntegrationTests        Emx2CatalogueGatewayTests, SyncStateRepositoryTests, SyncStateMappersTests, SyncRunRepositoryTests, UnmappedValueRepositoryTests, MigrationTests, AdminSyncEndpointTests, AdminOntologyEndpointTests, ScheduledSyncTests, SyncStatusResponseMapperTests, UnmappedValuesResponseMapperTests, BiobankFetchTests, BiobankContractParityTests, SequencingFetchTests, SequencingContractParityTests
+├── Uploader.UnitTests               FingerprintSyncPlannerTests, FingerprintTests, CataloguePatientMapperTests, CatalogueSampleMapperTests, CatalogueSequencingMapperTests, UploaderMapperTests, UploaderMapperFieldParityTests, BiobankMappingTests, SequencingMappingTests, RunCatalogueSyncHandlerTests, TermResolutionTests (the lookup order at the handler: live term, mapping file, code rules, unmapped; an unloadable file stops the run; the file recorded), UnmappedListTests, CodeRulesTests
+├── Uploader.IntegrationTests        Emx2CatalogueGatewayTests, SyncStateRepositoryTests, SyncStateMappersTests, SyncRunRepositoryTests, UnmappedValueRepositoryTests, MigrationTests, AdminSyncEndpointTests, MappingFileCheckTests (one test per load check, file text in and the loaded file or every problem out; the JSON Schema pinned to `OntologyFields.LookedUp`), MappingFileOnDiskTests, MmciMappingFileTests (the repository's `mapping-files/mmci.json`, linked into the test output: it loads, its `$schema` is the embedded schema, and every answer of the code book, the single-value rules and the production values of 2026-12-10, kept permanently), MappingFileHostTests (no `UPLOADER_MAPPING_FILE` fails startup; `mapping_file_hash`/`mapping_file_source` over `GET /admin/sync`), AdminOntologyEndpointTests, ScheduledSyncTests, SyncStatusResponseMapperTests, UnmappedValuesResponseMapperTests, BiobankFetchTests, BiobankContractParityTests, SequencingFetchTests, SequencingContractParityTests
 └── ExtractionEngine.UnitTests       TargetSchemaTests (the target schema parser: every type, key and load error, from inline JSON), ExtractorTests (the entry point over inline extraction files and XML files in a throwaway DataDirectory: decoding, selection, record errors, run-stopping errors), ChildTableTests (nested child tables at the entry point: read under their parent, parent keys filled, a child's failure fails its top-level record), ByKeyJoinTests (by-key children at the entry point: read from their own files and attached under the parent their foreign key matches, in file order; one with no parent is its own record error; the joins refused at load), RepeatsTests (repeats at the entry point: once refuses a key read twice with one error and none of its copies, accumulate returns every copy, the result says which), ExtractionFileCheckTests (the entry point's load checks, each against its own small target schema: format_version, the JSON Schema's shape and the format's former names, source, decision, repeats and join, repeats only on a top-level table, and join on every child table and no other; the target schema's version, tables and columns, required columns, parent keys and null values that fit), GapListTests (the gap list the entry point returns: undecided, found_nothing, no value ever in it), ExtractionFileOnDiskTests (the file port's stand-in), EngineSurfaceTests (only the entry point, its inputs and results, the file port and the target schema are public), EngineDependencyTests (ErrorOr and JsonSchema.Net are its only dependencies)
 ```
 
 Framework is **xUnit** (`[Fact]` / `[Theory]`) with plain `Assert.*`. **No FluentAssertions, no Moq /
 NSubstitute** - assertions are explicit and ports are faked by hand.
 
-- **UnitTests** reference `*.Application` + `*.Domain` (and, for the two source APIs, `*.Infrastructure` so the
-  internal `BiobankExtractionSchema` and `SequencingExtractionSchema` can be loaded from inline JSON): still pure, no I/O.
+- **UnitTests** reference `*.Application` + `*.Domain` (and `*.Infrastructure`: for the two source APIs so the
+  internal `BiobankExtractionSchema` and `SequencingExtractionSchema` can be loaded from inline JSON, for the
+  uploader so the handler's tests resolve through the real `MappingFileParser` over `mapping-files/mmci.json`,
+  embedded as a resource): still pure, no I/O.
   **The one exception is `ExtractionEngine.UnitTests`**, the engine's only test project: its entry point,
   `Extractor.Extract`, takes a data directory, so `ExtractorTests`, `ChildTableTests`, `ByKeyJoinTests`,
   `ExtractionFileCheckTests`, `GapListTests` and `RepeatsTests` (and `ExtractionFileOnDiskTests`, for the file port) write
@@ -88,7 +90,7 @@ it guards (a malformed request must be a 400, not an empty 200) is also asserted
 ## Faking the ports (uploader)
 
 The application depends on interfaces (`ISourceDataGateway`, `ICatalogueGateway`, `ISyncStateRepository`,
-`ISyncRunRepository`, `IUnmappedValueRepository`, `IMappingTable`), so tests use the hand-written fakes in `tests/Uploader.UnitTests/Fakes.cs` - no mocking
+`ISyncRunRepository`, `IUnmappedValueRepository`, `IMappingFileProvider`), so tests use the hand-written fakes in `tests/Uploader.UnitTests/Fakes.cs` - no mocking
 framework:
 
 - `FakeSourceDataGateway(IReadOnlyList<PatientDto>)` - returns canned source data.
@@ -96,14 +98,18 @@ framework:
   upsert return an `Error.Failure` (this is how `RunCatalogueSyncHandlerTests` exercises the `Failed` path
   and the `SyncStatus.Failed` + `LastError` recording). It answers the run's term-list read with `Terms`
   (default `LiveTerms.Lists()`), records each read in `TermListReads`, and fails it with `TermListsError`.
-- `FakeMappingTable` - the mapping table a test writes `Answers` into (anything else is not found); records
-  `Lookups`, and fails to load with `LoadError`. Tests that do not care pass the real `RuleMappingTable`.
+- `FakeMappingFileProvider` - hands the run a `MappingFile` (default `MappingFiles.Today`: the repository's
+  `mapping-files/mmci.json`, embedded in the test assembly and loaded by the real `MappingFileParser`, so a
+  test expecting one of today's answers fails when the file stops giving it); set `File` between runs to
+  change it, or `LoadErrors` to make it fail to load. `MappingFiles` builds others through the same parser:
+  `Empty`, `Of(...)` (only the given entries), `TodayWith(...)` (the repository's file plus entries, as a pull
+  request would add them) and the entry helpers `Term`, `NoTerm`, `MaterialTerm`, `MaterialNoTerm`.
 - `RecordingLogger<T>` - keeps what was logged, for asserting what a run reports (`Warnings`) and how often.
 - `InMemorySyncStateRepository` - dictionaries of `*SyncState` keyed by id; implements the subtree load and
   the soft-delete/mark-missing behaviour.
-- `FakeSyncRunRepository` - records the id the run started under (`Started`) and captures the finished
-  `RunCatalogueSyncCommandResult` (`Finished`), so a test can assert a run was recorded before any work and
-  what `Failure` it ended with.
+- `FakeSyncRunRepository` - records the id the run started under (`Started`), the mapping file it recorded
+  as it loaded (`MappingFile`), and captures the finished `RunCatalogueSyncCommandResult` (`Finished`), so a
+  test can assert a run was recorded before any work and what `Failure` it ended with.
 - `FakeUnmappedValueRepository` - records each write to the unmapped list in `Writes`: whether it replaced or
   merged, and the misses with their row counts. What replacing and merging do to the stored list is the
   real repository's job, tested on SQLite.
@@ -112,8 +118,9 @@ Inject these where the composition root would inject the real adapters; a class 
 is all that's needed.
 
 **The term resolver is never faked.** `LiveTerms` (one per test project) builds a real `TermResolver` from small
-hand-written term lists holding every term a test expects to see published, over `RuleMappingSnapshot` (today's
-rules) unless the test passes its own mapping snapshot. Keep a list honest: a term a test asserts is *left out* must still be in the
+hand-written term lists holding every term a test expects to see published, over `MappingFiles.Today` in the
+unit tests - the repository's own file, through the real parser, in the integration tests - unless the test
+passes its own mapping file. Keep a list honest: a term a test asserts is *left out* must still be in the
 list if the leaving-out is meant to come from the mapper (that is why `C99.9` is there), or the test passes
 because the term is missing rather than because the mapper is right.
 
