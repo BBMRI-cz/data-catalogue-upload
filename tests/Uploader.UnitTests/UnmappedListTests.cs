@@ -19,7 +19,8 @@ public sealed class UnmappedListTests
         FakeSourceDataGateway source,
         FakeUnmappedValueRepository unmapped,
         FakeSyncRunRepository? runs = null,
-        FakeCatalogueGateway? catalogue = null) =>
+        FakeCatalogueGateway? catalogue = null,
+        RecordingLogger<RunCatalogueSyncCommandHandler>? logger = null) =>
         new(
             source,
             catalogue ?? new FakeCatalogueGateway(),
@@ -31,7 +32,7 @@ public sealed class UnmappedListTests
             new FakePseudonymMap(),
             new CatalogueStudy("study_1", "Test Study"),
             TimeProvider.System,
-            new RecordingLogger<RunCatalogueSyncCommandHandler>());
+            logger ?? new RecordingLogger<RunCatalogueSyncCommandHandler>());
 
     private static PatientDto Patient(string id, string? sex = null, bool consent = true, params SampleDto[] samples) =>
         new()
@@ -54,7 +55,7 @@ public sealed class UnmappedListTests
     /// <summary>The counts of the run's one write, by field and value.</summary>
     private static Dictionary<(string Field, string Value), int> Written(FakeUnmappedValueRepository unmapped) =>
         Assert.Single(unmapped.Writes).Misses
-            .ToDictionary(pair => (pair.Key.Field.ToString(), pair.Key.Value), pair => pair.Value);
+            .ToDictionary(pair => (pair.Key.Field.ToString(), pair.Key.Value), pair => pair.Value.Rows);
 
     /// <summary>
     /// <c>count</c> is how many catalogue rows hold the value, so the student can work on the values
@@ -80,6 +81,56 @@ public sealed class UnmappedListTests
                 [("Clinical.diagnosis", "C5091")] = 1,
             },
             Written(unmapped));
+    }
+
+    /// <summary>
+    /// An unmapped material code is keyed exactly as the mapping table looks it up - field, value and
+    /// sample type - so its context can be copied into an entry as it is. The biobank's label for the code
+    /// rides beside the key as a hint, never in it: two samples that label one code differently still
+    /// hold one value, whose count is both samples' rows and whose hint is the first label met.
+    /// </summary>
+    [Fact]
+    public async Task AnUnmappedMaterialCodeIsKeyedOnItsSampleTypeWithItsLabelBeside()
+    {
+        var unmapped = new FakeUnmappedValueRepository();
+        var source = new FakeSourceDataGateway(
+        [
+            Patient("P1", samples:
+            [
+                new SampleDto { SampleId = "S1", Type = "tissue", MaterialType = "9", MaterialTypeLabel = "Unknown tissue" },
+                new SampleDto { SampleId = "S2", Type = "tissue", MaterialType = "9", MaterialTypeLabel = "Unknown tissue, reworded" },
+            ]),
+        ]);
+
+        await Run(CreateHandler(source, unmapped));
+
+        var (key, tally) = Assert.Single(
+            Assert.Single(unmapped.Writes).Misses,
+            pair => pair.Key.Field == OntologyFields.PathologicalState);
+        Assert.Equal(new UnmappedKey(OntologyFields.PathologicalState, "9", TermContext.Material("tissue")), key);
+        Assert.Equal(new UnmappedTally(TermHints.Material("Unknown tissue"), Rows: 2), tally);
+    }
+
+    /// <summary>
+    /// The warning a run logs for an unmapped material code still says what the biobank calls it, so
+    /// the log alone tells which material the code is.
+    /// </summary>
+    [Fact]
+    public async Task TheWarningForAnUnmappedMaterialCodeCarriesItsLabel()
+    {
+        var logger = new RecordingLogger<RunCatalogueSyncCommandHandler>();
+        var source = new FakeSourceDataGateway(
+        [
+            Patient("P1", samples:
+                [new SampleDto { SampleId = "S1", Type = "tissue", MaterialType = "9", MaterialTypeLabel = "Unknown tissue" }]),
+        ]);
+
+        await Run(CreateHandler(source, new FakeUnmappedValueRepository(), logger: logger));
+
+        Assert.Contains(
+            logger.Warnings,
+            warning => warning.Contains(
+                "Material.pathologicalState '9' (sampleType: tissue, label: Unknown tissue)", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -170,7 +221,7 @@ public sealed class UnmappedListTests
 
         var write = Assert.Single(unmapped.Writes);
         Assert.False(write.Replaced);
-        Assert.Equal(1, Assert.Single(write.Misses, miss => miss.Key.Value == "x").Value);
+        Assert.Equal(1, Assert.Single(write.Misses, miss => miss.Key.Value == "x").Value.Rows);
     }
 
     /// <summary>A run that stops before its first patient met no value, so it leaves the list as it was.</summary>

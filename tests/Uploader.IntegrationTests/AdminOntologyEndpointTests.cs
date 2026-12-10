@@ -41,10 +41,12 @@ public sealed class AdminOntologyEndpointTests
         using var client = factory.CreateClientWithSchema();
         await SeedAsync(
             factory,
-            (new UnmappedValue(OntologyFields.GenderAtBirth, "x", TermContext.Empty), 1),
-            (new UnmappedValue(OntologyFields.Diagnosis, "C5091", TermContext.Empty), 2),
-            (new UnmappedValue(OntologyFields.PathologicalState, "9", TermContext.Material("tissue", "Malignant tumour")), 3),
-            (new UnmappedValue(OntologyFields.Diagnosis, "C5092", TermContext.Empty), 7));
+            (new UnmappedValue(new(OntologyFields.GenderAtBirth, "x", TermContext.Empty), TermHints.Empty), 1),
+            (new UnmappedValue(new(OntologyFields.Diagnosis, "C5091", TermContext.Empty), TermHints.Empty), 2),
+            (new UnmappedValue(
+                new(OntologyFields.PathologicalState, "9", TermContext.Material("tissue")),
+                TermHints.Material("Malignant tumour")), 3),
+            (new UnmappedValue(new(OntologyFields.Diagnosis, "C5092", TermContext.Empty), TermHints.Empty), 7));
 
         using var list = await GetUnmappedAsync(client);
 
@@ -121,7 +123,9 @@ public sealed class AdminOntologyEndpointTests
         using var scope = factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<UploaderDbContext>();
         await new SqlUnmappedValueRepository(context, new SettableClock(FirstSeen)).ReplaceAsync(
-            "run-1", misses.ToDictionary(miss => miss.Miss, miss => miss.Rows), default);
+            "run-1",
+            misses.ToDictionary(miss => miss.Miss.Key, miss => new UnmappedTally(miss.Miss.Hints, miss.Rows)),
+            default);
     }
 
     private static async Task<JsonDocument> GetUnmappedAsync(HttpClient client)

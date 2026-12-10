@@ -313,11 +313,11 @@ internal sealed class FakeSyncRunRepository : ISyncRunRepository
 /// </summary>
 internal sealed class FakeUnmappedValueRepository : IUnmappedValueRepository
 {
-    public List<(bool Replaced, IReadOnlyDictionary<UnmappedValue, int> Misses)> Writes { get; } = [];
+    public List<(bool Replaced, IReadOnlyDictionary<UnmappedKey, UnmappedTally> Misses)> Writes { get; } = [];
 
     public Task ReplaceAsync(
         string runId,
-        IReadOnlyDictionary<UnmappedValue, int> misses,
+        IReadOnlyDictionary<UnmappedKey, UnmappedTally> misses,
         CancellationToken cancellationToken)
     {
         Writes.Add((true, misses));
@@ -326,7 +326,7 @@ internal sealed class FakeUnmappedValueRepository : IUnmappedValueRepository
 
     public Task MergeAsync(
         string runId,
-        IReadOnlyDictionary<UnmappedValue, int> misses,
+        IReadOnlyDictionary<UnmappedKey, UnmappedTally> misses,
         CancellationToken cancellationToken)
     {
         Writes.Add((false, misses));

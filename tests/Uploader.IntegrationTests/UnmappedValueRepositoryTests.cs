@@ -15,18 +15,21 @@ public sealed class UnmappedValueRepositoryTests
     private static readonly DateTimeOffset FirstRun = new(2026, 11, 23, 2, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset SecondRun = FirstRun.AddDays(2);
 
-    private static readonly UnmappedValue Sex = new(OntologyFields.GenderAtBirth, "x", TermContext.Empty);
-    private static readonly UnmappedValue Kit = new(OntologyFields.LibraryPreparationKit, "KAPA HyperPlus Kit", TermContext.Empty);
+    private static readonly UnmappedValue Sex = new(
+        new(OntologyFields.GenderAtBirth, "x", TermContext.Empty), TermHints.Empty);
+    private static readonly UnmappedValue Kit = new(
+        new(OntologyFields.LibraryPreparationKit, "KAPA HyperPlus Kit", TermContext.Empty), TermHints.Empty);
     private static readonly UnmappedValue Code = new(
-        OntologyFields.StorageConditions, "9", TermContext.Material("tissue", "Malignant tumour (RNAlater)"));
+        new(OntologyFields.StorageConditions, "9", TermContext.Material("tissue")),
+        TermHints.Material("Malignant tumour (RNAlater)"));
 
-    private static Dictionary<UnmappedValue, int> Misses(params (UnmappedValue Miss, int Rows)[] misses) =>
-        misses.ToDictionary(miss => miss.Miss, miss => miss.Rows);
+    private static Dictionary<UnmappedKey, UnmappedTally> Misses(params (UnmappedValue Miss, int Rows)[] misses) =>
+        misses.ToDictionary(miss => miss.Miss.Key, miss => new UnmappedTally(miss.Miss.Hints, miss.Rows));
 
     private static async Task<List<UnmappedListEntry>> ReadAsync(SqliteDatabase db) =>
         [.. (await new SqlUnmappedValueRepository(db.NewContext(), TimeProvider.System).GetAllAsync(default))
-            .OrderBy(entry => entry.Field.ToString(), StringComparer.Ordinal)
-            .ThenBy(entry => entry.Value, StringComparer.Ordinal)];
+            .OrderBy(entry => entry.Key.Field.ToString(), StringComparer.Ordinal)
+            .ThenBy(entry => entry.Key.Value, StringComparer.Ordinal)];
 
     [Fact]
     public async Task BeforeTheFirstRunTheListIsEmpty()
@@ -37,7 +40,7 @@ public sealed class UnmappedValueRepositoryTests
     }
 
     [Fact]
-    public async Task AValueReadsBackWithItsContextCountAndFirstSighting()
+    public async Task AValueReadsBackWithItsContextHintsCountAndFirstSighting()
     {
         using var db = new SqliteDatabase();
         await new SqlUnmappedValueRepository(db.NewContext(), new SettableClock(FirstRun))
@@ -45,8 +48,8 @@ public sealed class UnmappedValueRepositoryTests
 
         Assert.Equal(
             [
-                new UnmappedListEntry(Code.Field, "9", Code.Context, 3, FirstRun),
-                new UnmappedListEntry(Sex.Field, "x", TermContext.Empty, 2, FirstRun),
+                new UnmappedListEntry(Code.Key, Code.Hints, 3, FirstRun),
+                new UnmappedListEntry(Sex.Key, TermHints.Empty, 2, FirstRun),
             ],
             await ReadAsync(db));
     }
@@ -68,8 +71,8 @@ public sealed class UnmappedValueRepositoryTests
 
         Assert.Equal(
             [
-                new UnmappedListEntry(Code.Field, "9", Code.Context, 1, SecondRun),
-                new UnmappedListEntry(Sex.Field, "x", TermContext.Empty, 4, FirstRun),
+                new UnmappedListEntry(Code.Key, Code.Hints, 1, SecondRun),
+                new UnmappedListEntry(Sex.Key, TermHints.Empty, 4, FirstRun),
             ],
             await ReadAsync(db));
     }
@@ -103,38 +106,55 @@ public sealed class UnmappedValueRepositoryTests
 
         Assert.Equal(
             [
-                new UnmappedListEntry(Code.Field, "9", Code.Context, 1, SecondRun),
-                new UnmappedListEntry(Sex.Field, "x", TermContext.Empty, 4, FirstRun),
-                new UnmappedListEntry(Kit.Field, "KAPA HyperPlus Kit", TermContext.Empty, 5, FirstRun),
+                new UnmappedListEntry(Code.Key, Code.Hints, 1, SecondRun),
+                new UnmappedListEntry(Sex.Key, TermHints.Empty, 4, FirstRun),
+                new UnmappedListEntry(Kit.Key, TermHints.Empty, 5, FirstRun),
             ],
             await ReadAsync(db));
     }
 
     /// <summary>
-    /// The list is keyed as the mapping table is - field, value and the whole context - so one code in
-    /// two sample types, or with and without the biobank's label, is two entries.
+    /// The list is keyed as the mapping table is - field, value and the whole context, which for a
+    /// material code is its sample type - so one code in two sample types, or in two fields, is two
+    /// entries.
     /// </summary>
     [Fact]
     public async Task AValueIsKeyedOnItsFieldValueAndWholeContext()
     {
         using var db = new SqliteDatabase();
-        var serum = Code with { Context = TermContext.Material("serum", "Malignant tumour (RNAlater)") };
-        var unlabelled = Code with { Context = TermContext.Material("tissue", null) };
-        var otherField = Code with { Field = OntologyFields.PathologicalState };
+        var serum = Code with { Key = Code.Key with { Context = TermContext.Material("serum") } };
+        var otherField = Code with { Key = Code.Key with { Field = OntologyFields.PathologicalState } };
 
         await new SqlUnmappedValueRepository(db.NewContext(), new SettableClock(FirstRun))
-            .ReplaceAsync("run-1", Misses((Code, 1), (serum, 2), (unlabelled, 3), (otherField, 4)), default);
+            .ReplaceAsync("run-1", Misses((Code, 1), (serum, 2), (otherField, 3)), default);
 
         var entries = await ReadAsync(db);
-        Assert.Equal(4, entries.Count);
         Assert.Equal(
-            [Code.Context, serum.Context, unlabelled.Context, otherField.Context],
-            [
-                entries.Single(entry => entry.Count == 1).Context,
-                entries.Single(entry => entry.Count == 2).Context,
-                entries.Single(entry => entry.Count == 3).Context,
-                entries.Single(entry => entry.Count == 4).Context,
-            ]);
-        Assert.Equal(OntologyFields.PathologicalState, entries.Single(entry => entry.Count == 4).Field);
+            [Code.Key, serum.Key, otherField.Key],
+            new[] { 1, 2, 3 }.Select(count => entries.Single(entry => entry.Count == count).Key));
+        Assert.Equal(3, entries.Count);
+    }
+
+    /// <summary>
+    /// The biobank's label is a hint stored beside the key, not in it: a run that meets the code
+    /// under a reworded label - or under none - updates the one entry, which keeps the moment it was
+    /// first seen, rather than adding a second.
+    /// </summary>
+    [Theory]
+    [InlineData("Malignant tumour, RNAlater")]
+    [InlineData(null)]
+    public async Task ARewordedLabelUpdatesTheEntryRatherThanAddingOne(string? label)
+    {
+        using var db = new SqliteDatabase();
+        await new SqlUnmappedValueRepository(db.NewContext(), new SettableClock(FirstRun))
+            .ReplaceAsync("run-1", Misses((Code, 3)), default);
+        var reworded = Code with { Hints = TermHints.Material(label) };
+
+        await new SqlUnmappedValueRepository(db.NewContext(), new SettableClock(SecondRun))
+            .ReplaceAsync("run-2", Misses((reworded, 4)), default);
+
+        Assert.Equal(
+            [new UnmappedListEntry(Code.Key, TermHints.Material(label), 4, FirstRun)],
+            await ReadAsync(db));
     }
 }

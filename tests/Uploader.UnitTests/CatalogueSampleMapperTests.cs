@@ -133,13 +133,14 @@ public sealed class CatalogueSampleMapperTests
     }
 
     /// <summary>
-    /// The material code reaches the resolver as the biobank served it, with the sample type and the
-    /// biobank API's label as its context. A code no rule has decided on for a column - here genome
-    /// <c>PS</c>'s tube, which the previous uploader never named - is left out of a row that still
-    /// goes out, and recorded with that context, which is what an entry would be keyed on.
+    /// The material code reaches the resolver as the biobank served it, with the sample type as its
+    /// context. A code no rule has decided on for a column - here genome <c>PS</c>'s tube, which the
+    /// previous uploader never named - is left out of a row that still goes out, and recorded with
+    /// that context, which is what an entry would be keyed on, and with the biobank API's label
+    /// beside it as a hint.
     /// </summary>
     [Fact]
-    public void ACodeNoRuleHasDecidedOnIsLeftOutAndRecordedWithItsContext()
+    public void ACodeNoRuleHasDecidedOnIsLeftOutAndRecordedWithItsContextAndLabel()
     {
         var misses = new List<UnmappedValue>();
 
@@ -153,9 +154,8 @@ public sealed class CatalogueSampleMapperTests
         Assert.Equal(
             [
                 new UnmappedValue(
-                    OntologyFields.StorageConditions,
-                    "PS",
-                    TermContext.Material("genome", "Whole blood with DNA stabiliser")),
+                    new(OntologyFields.StorageConditions, "PS", TermContext.Material("genome")),
+                    TermHints.Material("Whole blood with DNA stabiliser")),
             ],
             misses);
     }
@@ -190,7 +190,7 @@ public sealed class CatalogueSampleMapperTests
 
         Assert.Null(payload.Biospecimen!.ManagingBiobank);
         Assert.Equal("Serum or Plasma", payload.Biospecimen.BiospecimenForm);
-        Assert.Equal([new UnmappedValue(OntologyFields.ManagingBiobank, "XYZ", TermContext.Empty)], misses);
+        Assert.Equal([new UnmappedValue(new(OntologyFields.ManagingBiobank, "XYZ", TermContext.Empty), TermHints.Empty)], misses);
     }
 
     [Theory]
@@ -215,7 +215,7 @@ public sealed class CatalogueSampleMapperTests
 
         Assert.Null(payload.Biospecimen!.Availability);
         Assert.Equal(0, payload.Biospecimen.Quantity);
-        Assert.Equal([new UnmappedValue(OntologyFields.Availability, "Depleted", TermContext.Empty)], misses);
+        Assert.Equal([new UnmappedValue(new(OntologyFields.Availability, "Depleted", TermContext.Empty), TermHints.Empty)], misses);
     }
 
     /// <summary>

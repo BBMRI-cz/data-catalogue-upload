@@ -72,7 +72,7 @@ public sealed class RuleMappingTableTests
         Assert.Equal(MappingAnswer.NotFound, Lookup(OntologyFields.Diagnosis, code));
 
     private static MappingAnswer Material(OntologyField field, string sampleType, string code) =>
-        Rules.Lookup(field, code, TermContext.Material(sampleType, label: null));
+        Rules.Lookup(field, code, TermContext.Material(sampleType));
 
     /// <summary>
     /// Why the material code carries its sample type: one code says something different in each of

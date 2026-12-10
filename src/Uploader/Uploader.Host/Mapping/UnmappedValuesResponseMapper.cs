@@ -11,9 +11,9 @@ internal static class UnmappedValuesResponseMapper
         [.. result.Values.Select(ToResponse)];
 
     private static UnmappedValueResponse ToResponse(UnmappedListEntry entry) => new(
-        entry.Field.ToString(),
-        entry.Value,
-        new UnmappedContextResponse(entry.Context.SampleType, entry.Context.Label),
+        entry.Key.Field.ToString(),
+        entry.Key.Value,
+        new UnmappedContextResponse(entry.Key.Context.SampleType, entry.Hints.Label),
         entry.Count,
         entry.FirstSeenAt);
 }

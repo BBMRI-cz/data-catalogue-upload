@@ -21,9 +21,15 @@ public sealed class UnmappedValuesResponseMapperTests
         var response = UnmappedValuesResponseMapper.ToResponse(new GetUnmappedValuesQueryResult(
         [
             new UnmappedListEntry(
-                OntologyFields.StorageConditions, "PS", TermContext.Material("genome", "Whole blood"), 412, FirstSeen),
+                new(OntologyFields.StorageConditions, "PS", TermContext.Material("genome")),
+                TermHints.Material("Whole blood"),
+                412,
+                FirstSeen),
             new UnmappedListEntry(
-                OntologyFields.LibraryPreparationKit, "KAPA HyperPlus Kit", TermContext.Empty, 2075, FirstSeen.AddDays(2)),
+                new(OntologyFields.LibraryPreparationKit, "KAPA HyperPlus Kit", TermContext.Empty),
+                TermHints.Empty,
+                2075,
+                FirstSeen.AddDays(2)),
         ]));
 
         Assert.Equal(

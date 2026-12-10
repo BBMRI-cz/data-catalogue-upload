@@ -15,9 +15,10 @@ namespace Uploader.Application.Mapping;
 /// pseudonyms happen in one step, so the payload never holds a real identifier.
 /// <para>
 /// The material code goes to the run's <see cref="TermResolver"/> exactly as the biobank served it
-/// (<c>53</c>, <c>SD</c>), once for each of its four columns, with the sample type and the biobank
-/// API's label as its <see cref="TermContext"/>; the patient's biobank code goes to it for the
-/// managing biobank. Availability is worked out here from the units left and only checked against
+/// (<c>53</c>, <c>SD</c>), once for each of its four columns, with the sample type as its
+/// <see cref="TermContext"/> and the biobank API's label beside it as a <see cref="TermHints"/>,
+/// never looked up; the patient's biobank code goes to it for the managing biobank.
+/// Availability is worked out here from the units left and only checked against
 /// the live list. A value the resolver cannot place is left out of a row that still goes out. The
 /// biospecimen identifier and the diagnosis reference are derived from the pseudonyms by
 /// <see cref="BiobankMapping"/> rather than copied, so a reference cannot drift from the key it
@@ -27,10 +28,9 @@ namespace Uploader.Application.Mapping;
 /// Deliberately dropped, because no catalogue column takes them yet: <c>p_tnm</c>, <c>morphology</c>,
 /// <c>retrieved</c>, <c>event_number</c>, <c>collection_year</c>, <c>samples_no</c> (superseded by the
 /// available count), <c>diagnosis</c> (it goes to the patient's <c>Clinical</c> row) and
-/// <c>accession_numbers</c> (they key the radiology lookup). <c>type</c> and
-/// <c>material_type_label</c> are the material code's context and which date applies rather than
-/// being stored, and <c>predictive_number</c> and <c>biopsy</c> are links for the planner, never
-/// published.
+/// <c>accession_numbers</c> (they key the radiology lookup). <c>type</c> is the material code's
+/// context and which date applies, and <c>material_type_label</c> its hint, rather than being
+/// published, and <c>predictive_number</c> and <c>biopsy</c> are links for the planner.
 /// </para>
 /// </summary>
 public static class CatalogueSampleMapper
@@ -57,9 +57,12 @@ public static class CatalogueSampleMapper
         TermResolver terms,
         ICollection<UnmappedValue> misses)
     {
-        // One material code fills four columns, and what it means depends on the sample type.
-        var material = TermContext.Material(dto.Type, dto.MaterialTypeLabel);
-        string? MaterialTerm(OntologyField field) => terms.Resolve(field, dto.MaterialType, material, misses);
+        // One material code fills four columns, and what it means depends on the sample type. The
+        // biobank's label for it only rides along, for whoever maps a code no one has decided on.
+        var material = TermContext.Material(dto.Type);
+        var hints = TermHints.Material(dto.MaterialTypeLabel);
+        string? MaterialTerm(OntologyField field) =>
+            terms.Resolve(field, dto.MaterialType, material, hints, misses);
 
         return new()
         {

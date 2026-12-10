@@ -30,14 +30,15 @@ public sealed class MigrationTests
     public async Task TheMigratedSchemaHoldsTheUnmappedList()
     {
         using var db = new SqliteDatabase();
-        var miss = new UnmappedValue(OntologyFields.StorageConditions, "9", TermContext.Material("tissue", null));
+        var key = new UnmappedKey(OntologyFields.StorageConditions, "9", TermContext.Material("tissue"));
+        var hints = TermHints.Material("Unknown tissue");
 
         await new SqlUnmappedValueRepository(db.NewMigratedContext(), new SettableClock(Now))
-            .ReplaceAsync("run-1", new Dictionary<UnmappedValue, int> { [miss] = 3 }, default);
+            .ReplaceAsync("run-1", new Dictionary<UnmappedKey, UnmappedTally> { [key] = new(hints, 3) }, default);
 
         var entry = Assert.Single(
             await new SqlUnmappedValueRepository(db.NewMigratedContext(), TimeProvider.System).GetAllAsync(default));
-        Assert.Equal(new UnmappedListEntry(miss.Field, "9", miss.Context, 3, Now), entry);
+        Assert.Equal(new UnmappedListEntry(key, hints, 3, Now), entry);
     }
 
     /// <summary>

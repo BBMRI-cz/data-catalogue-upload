@@ -131,8 +131,8 @@ public sealed class CatalogueSequencingMapperTests
         Assert.Equal(["TP53"], prep.PartiallySequencedGenes);
         Assert.Equal(
             [
-                new UnmappedValue(OntologyFields.FullySequencedGenes, "NOTAGENE1*", TermContext.Empty),
-                new UnmappedValue(OntologyFields.PartiallySequencedGenes, "NOTAGENE2", TermContext.Empty),
+                new UnmappedValue(new(OntologyFields.FullySequencedGenes, "NOTAGENE1*", TermContext.Empty), TermHints.Empty),
+                new UnmappedValue(new(OntologyFields.PartiallySequencedGenes, "NOTAGENE2", TermContext.Empty), TermHints.Empty),
             ],
             misses);
     }
@@ -258,7 +258,7 @@ public sealed class CatalogueSequencingMapperTests
         var analysis = Assert.Single(MapOne(run, misses).Sequencing!.Analyses);
 
         Assert.Null(analysis.DataFormatsStored);
-        Assert.Equal([new UnmappedValue(OntologyFields.DataFormatsStored, "cram", TermContext.Empty)], misses);
+        Assert.Equal([new UnmappedValue(new(OntologyFields.DataFormatsStored, "cram", TermContext.Empty), TermHints.Empty)], misses);
     }
 
     /// <summary>The pipelines write aliases; the ontology carries the builds.</summary>
@@ -286,7 +286,7 @@ public sealed class CatalogueSequencingMapperTests
         Assert.Null(analysis.ReferenceGenomeUsed);
         Assert.Equal("NextGENe", analysis.BioinformaticProtocolUsed);
         Assert.Equal(
-            [new UnmappedValue(OntologyFields.ReferenceGenomeUsed, "T2T-CHM13", TermContext.Empty)], misses);
+            [new UnmappedValue(new(OntologyFields.ReferenceGenomeUsed, "T2T-CHM13", TermContext.Empty), TermHints.Empty)], misses);
     }
 
     [Fact]
@@ -317,7 +317,7 @@ public sealed class CatalogueSequencingMapperTests
 
         Assert.Null(prep.LibraryPreparationKit);
         Assert.Equal("KAPA HyperCap", prep.TargetEnrichmentKit);   // the rest of the row still goes out
-        Assert.Equal(new UnmappedValue(OntologyFields.LibraryPreparationKit, kit, TermContext.Empty), Assert.Single(misses));
+        Assert.Equal(new UnmappedValue(new(OntologyFields.LibraryPreparationKit, kit, TermContext.Empty), TermHints.Empty), Assert.Single(misses));
     }
 
     [Fact]
@@ -389,8 +389,8 @@ public sealed class CatalogueSequencingMapperTests
         Assert.Equal("2024-01-04", sequencing.SequencingDate);
         Assert.Equal(
             [
-                new UnmappedValue(OntologyFields.SequencingPlatform, "Element", TermContext.Empty),
-                new UnmappedValue(OntologyFields.SequencingInstrumentModel, "A00123", TermContext.Empty),
+                new UnmappedValue(new(OntologyFields.SequencingPlatform, "Element", TermContext.Empty), TermHints.Empty),
+                new UnmappedValue(new(OntologyFields.SequencingInstrumentModel, "A00123", TermContext.Empty), TermHints.Empty),
             ],
             misses);
     }
@@ -413,7 +413,7 @@ public sealed class CatalogueSequencingMapperTests
 
         Assert.Null(sequencing.SequencingMethod);
         Assert.Equal(
-            [new UnmappedValue(OntologyFields.SequencingMethod, "Illumina Sequencing", TermContext.Empty)],
+            [new UnmappedValue(new(OntologyFields.SequencingMethod, "Illumina Sequencing", TermContext.Empty), TermHints.Empty)],
             misses);
     }
 
