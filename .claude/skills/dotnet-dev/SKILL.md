@@ -151,7 +151,9 @@ reserved for **scalar** lists (`patient.AccessionNumbers`, `library.Genes`, `ana
 structured exceptions are a run log's error list (`ingest_run.Errors`): written once at the end of an ingest and
 only ever read back whole, so it is a plain text column the repository serializes, not a child table - and an
 unmapped value's context (`unmapped_value.Context`), serialized the same way because it is part of the row's
-key and only read back whole.
+key and only read back whole. The one flattened value object is the unmapped list's hints
+(`unmapped_value.Label`, a `TermHints`): hints with nothing set are the same as no hints, so there is no
+absence to tell apart.
 
 **Mapping is hand-written.** DTO -> catalogue payload or domain (uploader `Mapping/`) and domain <-> EF entity
 (`PatientMapper`, `SyncStateMapper`) are plain static/instance classes with explicit `new T { ... }` field
