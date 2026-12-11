@@ -55,8 +55,9 @@ See [`DEVELOPMENT.md`](DEVELOPMENT.md) for full setup, [`ARCHITECTURE.md`](ARCHI
 design, [`docs/catalogue-api-contract.md`](docs/catalogue-api-contract.md) for what the catalogue
 accepts, [`docs/ontology-mapping.md`](docs/ontology-mapping.md) for how a source value becomes one
 of its ontology terms, [`docs/extraction.md`](docs/extraction.md) for the extraction engine and the
-schema an API publishes, and [`docs/patient-data-report.md`](docs/patient-data-report.md) for the
-biobank XML format.
+schema an API publishes, [`docs/patient-data-report.md`](docs/patient-data-report.md) for the
+biobank XML format, and [`docs/ai-tools.md`](docs/ai-tools.md) for the two AI tools' architecture and
+their inputs and outputs.
 
 There is one compose file per stack — `compose.biobank.yml`, `compose.sequencing.yml` and
 `compose.uploader.yml` — because the two source services each read a directory that exists on only
