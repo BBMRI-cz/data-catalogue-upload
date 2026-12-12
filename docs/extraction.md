@@ -17,7 +17,10 @@ far it covers:
   kinds, its tables and a line per column.
 - [Child tables and joins](#child-tables-and-joins) - how a child table is tied to its parent: `nested`,
   read inside each parent record with its parent keys filled by the engine, or `by_key`, read on its own
-  and attached through the target schema's foreign key.
+  and attached through the target schema's foreign key; and the one-to-one child that found nothing, which
+  is no record.
+- [Folder records](#folder-records) - a table whose records are folders, found by globs read one level at
+  a time, and the lines that read a folder's name, a file inside it and the files it holds.
 - [Repeats](#repeats) - how a record that recurs across data files is read, `once` or `accumulate`; how
   biobank_api folds a patient's weekly exports; and the consent rule it applies either way.
 - [Load checks](#load-checks) - what a file must pass, against its own JSON Schema and the target
@@ -334,7 +337,7 @@ new optional property - keeps it.
 | Field | Holds |
 |-------|-------|
 | `reader` | The reader that reads the file kind's data files. Only `xml` exists ([The `xml` reader](#the-xml-reader)); each other reader comes with the first source that needs it. |
-| `name` | A glob relative to the data directory - the API's own setting, never a path in the file, so one extraction file works on every host. Directories are separated by `/`; `*` and `?` are the wildcards, in the file name only (`exports/*.xml`, not `*/data.xml`); a glob may not be absolute or hold `.`, `..` or an empty segment. Files are matched regardless of case (MMCI's are `.XML` on the biobank host) and not in subdirectories. |
+| `name` | A glob relative to the data directory - the API's own setting, never a path in the file, so one extraction file works on every host. Directories are separated by `/`; `*` and `?` are the wildcards, in the file name only (`exports/*.xml`, not `*/data.xml`); a glob may not be absolute or hold `.`, `..` or an empty segment. Files are matched regardless of case (MMCI's are `.XML` on the biobank host) and not in subdirectories. A file kind a line of a folder record reads is matched in the record's folder instead ([Files inside a folder record](#files-inside-a-folder-record)). |
 | `order` | The order the data files are read in. The only order, and the default, is `file-name`: by path relative to the data directory, compared ordinally. MMCI's file names begin with the export date, so this is oldest first. |
 | `namespaces` | The prefixes the file kind's XPaths use, as a map from prefix to namespace URI. XPath 1.0 has no default namespace, so an export in one still needs a prefix: `bbm:patient`, not `patient`. |
 
@@ -342,11 +345,13 @@ new optional property - keeps it.
 
 `tables` maps a target schema table to:
 
-- `record` - where its records are:
-  - `file` names the file kind they are read from - for a top-level table, and for a child table joined
+- `record` - where its records are. They are **items**, the elements a `select` finds, or **folders**:
+  - `file` names the file kind items are read from - for a top-level table, and for a child table joined
     `by_key`;
-  - `select` is an XPath that finds them: in each data file of that file kind, or, for a child table
+  - `select` is an XPath that finds the items: in each data file of that file kind, or, for a child table
     joined `nested`, relative to each record of its parent. Each element it matches is one record;
+  - `folders` lists globs whose folders are the records, in place of `file` and `select`
+    ([Folder records](#folder-records));
   - `join` says how a [child table](#child-tables-and-joins) is tied to its parent, `nested` or `by_key`.
     Every child table says which, and a top-level table says neither.
 - `repeats` - how a top-level record that recurs across data files is read: `once` (the default) or
@@ -359,7 +364,7 @@ Each line is one column's decision:
 
 | `decision` | Meaning | Other fields |
 |------------|---------|--------------|
-| `mapped` | The source has the value, and the line says where. | `select` (required): an XPath relative to the record. `null_values` (optional): placeholders that mean "no value", such as `["-"]`. `match` (optional): a regular expression that narrows the value ([Decoding](#decoding)). |
+| `mapped` | The source has the value, and the line says where. | Where, one way: in an item record, `select`, an XPath relative to the record; in a folder record, `folder_name`, `file` with `select`, or `file_names` ([Lines in a folder record](#lines-in-a-folder-record)). `null_values` (optional): placeholders that mean "no value", such as `["-"]`. `match` (optional): a regular expression that narrows the value ([Decoding](#decoding)). |
 | `no_source` | The source has no such value. The column is left empty. | none |
 
 Any line may carry `about`, one sentence telling a reviewer where the value comes from. The engine ignores
@@ -380,17 +385,18 @@ child table states and no top-level table may. There is no default:
 
 | `join` | The child is read | Its parent keys |
 |--------|-------------------|-----------------|
-| `nested` | Inside each parent record: its `select` is evaluated with each parent record as its context, from the parent's file kind, so its `record` names no `file`. | Filled by the engine from the parent record. |
-| `by_key` | On its own: from the file kind its `record.file` names, its `select` evaluated in each of that kind's data files, as a top-level table's is. | Read by lines of its own, like any other column, and matched against the parent's primary key. |
+| `nested` | Inside each parent record: its `select` is evaluated with each parent record as its context, from the parent's file kind, so its `record` names no `file` - or, under a folder record, its `folders` are found in each parent's folder. | Filled by the engine from the parent record. |
+| `by_key` | On its own: from the file kind its `record.file` names, its `select` evaluated in each of that kind's data files, as a top-level table's is - or from the folders its `folders` find in the data directory. | Read by lines of its own, like any other column, and matched against the parent's primary key. |
 
 Either way **the result has the same shape**: a by-key child comes back under its parent exactly as a
 nested one does, so an API binds its records without knowing how the source laid them out. Only its
-`DataFile` differs, since every record names the data file it was read from.
+`DataFile` differs, since every record names the data file - or folder - it was read from.
 
 ### `nested`
 
 - **The `select` is relative to the parent record**: `bbm:LTS/bbm:tissue` under a `<patient>` finds that
-  patient's tissue samples and no one else's.
+  patient's tissue samples and no one else's. Under a folder record, the child's `folders` are relative to
+  the parent's folder: `Samples/*` under a run finds that run's sample folders.
 - **The engine fills every parent key** - each column of a foreign key to the parent - with the value of
   the column it references in the parent record it was read under. A sample's `patient_id` is the
   `patient_id` of the patient it sat in, so which patient a record belongs to is never left to a selector.
@@ -436,6 +442,21 @@ by-key child is read on its own and attached to its parent through the target sc
   itself), and when the target schema gives it foreign keys to more than one other table: a record has one
   parent.
 
+### One-to-one children
+
+A child whose primary key is its foreign key to its parent - sequencing-api's `analysis` and
+`quality_metrics`, each keyed on the run-sample it belongs to - has at most one record per parent record.
+**When such a record found nothing, it is no record**: none of its lines found a value, and nothing read
+under it is a record. The keys the engine fills are its parent's, so they do not count as found; a value
+that fails to [decode](#decoding) does, since the source had something there, and fails its top-level
+record as usual. So absence stays an absent record rather than becoming a record of empty columns - which
+matters most for a child read from its parent's own folder (`"folders": ["."]`,
+[Folder records](#folder-records)), which is always there. A record that is no record is not counted in the
+[gap list](#the-gap-list) either.
+
+Any other child is one-to-many, and **a one-to-many child is a record whatever it found**: it is returned
+with its columns empty, for the API to refuse if it needs them.
+
 ### What an extraction file does not do
 
 **Records are linked by a declared key or not at all.** An extraction file has no way to tie one record to
@@ -445,6 +466,106 @@ behind its own tests: sequencing_api's `MmciPanelMatcher`, which links a run-sam
 text of its parameters file or its run's experiment name and date, stays outside the format, and so does
 anything like it.
 
+## Folder records
+
+A source that keeps each record in a folder of its own - a sequencing run, its run files beside a folder per
+sample - is read with **folder records**: a table whose records are folders rather than items (the
+elements a `select` finds in a data file). Its `record` names `folders`, a list of globs, instead of `file`
+and `select`. A fragment of a sequencing file, with `"run_info": { "reader": "xml", "name": "RunInfo.xml" }`
+among its file kinds:
+
+```json
+"sequencing_run": {
+  "record": { "folders": ["organised-runs/*/MiSEQ/*/*", "organised-runs/*/NextSeq/*"] },
+  "repeats": "once",
+  "columns": {
+    "run_id": { "decision": "mapped", "folder_name": 0 },
+    "source_class": { "decision": "mapped", "folder_name": 1 },
+    "instrument_id": { "decision": "mapped", "file": "run_info", "select": "/RunInfo/Run/Instrument" }
+  }
+},
+"run_sample": {
+  "record": { "join": "nested", "folders": ["Samples/*"] },
+  "columns": { "pseudonymized_predictive_number": { "decision": "mapped", "folder_name": 0 } }
+},
+"analysis": {
+  "record": { "join": "nested", "folders": ["Analysis"] },
+  "columns": { "file_names": { "decision": "mapped", "file_names": ["*", "Reports/*"] } }
+}
+```
+
+No API reads folder records yet: sequencing_api's extraction file for MMCI's run tree will.
+
+### Which folders are records
+
+- **A glob is read one folder level at a time.** Levels are separated by `/`, and each is matched against
+  one folder's name, ignoring case: a fixed name (`MiSEQ` finds `MiSeq`), or a pattern in which `*` matches
+  any characters and `?` one (`*`, `24????_*`). A `*` never crosses a `/`, and there is no `**`.
+- **A folder is a record when its whole path fits a glob**, level for level - no deeper and no shallower.
+  `organised-runs/*/NextSeq/*` finds `organised-runs/2024/NextSeq/240101_NB1_0001_X`, but not the
+  `Samples` folder inside it, and its fixed `NextSeq` level keeps a `backups/` or `errors/` folder of raw
+  runs out. **Folders that fit no glob are not read and not reported.** Hidden folders (a name starting with
+  `.`) are skipped, as hidden data files are, and a glob finds folders, never files.
+- **Several globs give several shapes**, and a folder two globs find is one record.
+- **A top-level table's globs are relative to the data directory**, as a file kind's `name` is, and so are a
+  `by_key` child's. **A nested child's are relative to each parent record's folder**, where `.` is that
+  folder itself: `"folders": ["."]` reads a child from its parent's own folder, for a child whose values sit
+  beside its parent's. On a table read on its own, `.` is refused at load. A nested child's glob that finds
+  nothing in a parent's folder is no error: that parent has no such child.
+- **A table's records come in the order of their paths**, compared ordinally.
+- **A glob of a table read on its own - top-level, or `by_key` - that matches no folder stops the
+  extraction** with `Extraction.NoFolders`, as a file kind no data file matches does: each glob is a shape the source's folders take, so one that finds
+  nothing means the data is not where the file says - a mount missing, say. A missing data directory is
+  `Extraction.DirectoryMissing`. Both are found before anything is read.
+- **A record is named by its folder's path relative to the data directory**, as its `DataFile` and in its
+  errors: `organised-runs/2024/NextSeq/240101_NB1_0001_X`. A nested folder record's `DataFile` is its own
+  folder; a value that fails in it fails its top-level record, whose error names the top-level record's
+  folder and the child's column (`run_sample.library_clue`).
+- **Under `repeats: once` a key read from two folders is one error naming both**, and neither copy is
+  returned, as for data files: a run filed under two subtype folders is a mistake in the data, left out
+  until the copy is removed ([Repeats](#repeats)).
+
+A nested child is read like the records it is read under: a child of a folder record names `folders`,
+found inside each parent's folder, and a child of an item record names a `select`, found inside each parent
+element. The load checks refuse a nested child of the other kind. A `by_key` child is read on its own, so it
+may be either, whatever its parent is.
+
+### Lines in a folder record
+
+A folder has no item to `select` in, so a line of a folder record finds its value one of three ways. What it
+finds is text, decoded like any other value: `null_values`, `match` and the column's type apply to it
+([Decoding](#decoding)), so `"folder_name": 0, "match": "^\\d{6}_([^_]+)_"` reads the instrument out of a
+run folder's name (`240101_NB501234_0042_AHXYZ` gives `NB501234`).
+
+| Line | Finds |
+|------|-------|
+| `"folder_name": 0` | The record's own folder name, as the disk spells it. |
+| `"folder_name": 1` | The name of the folder above it. The load checks refuse it when some of the table's folders sit directly in the data directory, whose own name is the host's, not the source's. |
+| `"file": "<file kind>"` with `"select"` | What the `select` finds in the one file of that kind in the record's folder ([Files inside a folder record](#files-inside-a-folder-record)). |
+| `"file_names": [globs]` | The files - not folders - the globs match in the record's folder, as a list of their paths relative to it, each once and sorted ordinally: `["S1.bam", "Reports/S1_Coverage_Report.txt"]`. Its globs are read as `folders` are, one level at a time and ignoring case, but `.` is not one. Only a `list` column takes it: a single value would be a pick among the files. |
+
+A line of an **item record** finds its value with a `select` only. `file`, `folder_name` and `file_names` are
+refused there: an item has no folder, and reading a second file inside one would be a join.
+
+### Files inside a folder record
+
+- **The file kind's `name` is matched in the record's folder, ignoring case**: `RunParameters.xml` finds
+  `runParameters.xml`, and `Reports/*_Statistics.txt` a statistics file in the folder's `Reports/` (or
+  `reports/`). As in any `name`, wildcards sit in the file name only, and the file is not looked for any
+  deeper.
+- **It is read by its file kind's reader**, and the `select` is in that reader's language: for `xml`, an
+  XPath over the whole document (`/RunInfo/Run/Instrument`, `//ScannerID`) with the file kind's
+  `namespaces`. Every line reading the file in one record reads one copy of it.
+- **A missing file leaves its lines empty.** It is no error, since a file is often missing for good reason -
+  MiSeq runs have no `RunCompletionStatus.xml` - and one missing everywhere shows up in the gap list's
+  `found_nothing`.
+- **Two files matching one name leave its lines empty**, with no pick between them: the engine never guesses
+  which is right. So does a file that does not parse, or cannot be opened - it costs the values it holds,
+  not its record. The gap list does not count these files yet (#166).
+- **A file kind read inside folders is looked for only there.** The engine finds the data files of each file
+  kind a table reads its items from before anything is read; a file kind only lines read is never looked
+  for in the data directory.
+
 ## Repeats
 
 A source may list one record in several data files: MMCI writes every patient into every weekly export.
@@ -453,7 +574,7 @@ table's **primary key** in the target schema - `patient_id` for biobank-api's `p
 
 | `repeats` | What the engine returns |
 |-----------|-------------------------|
-| `once` (the default) | Each key at most once. A key read from more than one record - in several data files, or twice in one - is **one error**, and **none of its copies** is returned: the engine never guesses which copy is right. |
+| `once` (the default) | Each key at most once. A key read from more than one record - in several data files, twice in one, or from several folders - is **one error**, and **none of its copies** is returned: the engine never guesses which copy is right. |
 | `accumulate` | Every record, copies included, in file order, for the API to fold. |
 
 - **The `once` error** is a `RecordError` against the data file of the key's first copy, in that copy's
@@ -520,8 +641,9 @@ API, and a tool that writes extraction files can check its output against it. It
 
 - **The shape**: `format_version`, `source`, `schema`, `files` and `tables` there and nothing else; at
   least one file kind and one table; each file kind a non-empty `reader` and `name`, and `order` and
-  `namespaces` (prefix to URI, none empty) if given; each table a `record` with a `select`, and a `file`
-  and a `join` if given, and `columns`. **No property the format does not have**, at any level - a misspelt
+  `namespaces` (prefix to URI, none empty) if given; each table a `record` with a `select` - and a `file`
+  and a `join` if given - or with `folders` (a non-empty list of distinct, non-empty globs) and a `join` if
+  given, never both; and `columns`. **No property the format does not have**, at any level - a misspelt
   `null_value` would otherwise be dropped without a word, and the line read without its hint. That holds
   the format's former names too: `inputs`, a file kind's `files`, `record.input` and `record.path` each
   fail as a property the format does not have.
@@ -530,8 +652,11 @@ API, and a tool that writes extraction files can check its output against it. It
 - **`source`**: lowercase letters and digits, in words joined by single hyphens -
   `^[a-z0-9]+(-[a-z0-9]+)*$`.
 - **`schema`**: of the form `name@version` - `^[^@\s]+@[1-9][0-9]*$`.
-- **`decision`**: `mapped` or `no_source`. A `mapped` line needs a `select`; a `no_source` line takes no
-  `select`, `null_values` or `match`.
+- **`decision`**: `mapped` or `no_source`. A `mapped` line needs one way to find its value - a `select`, a
+  `file` (with a `select` for the `xml` reader, which the next stage checks), a `folder_name` or
+  `file_names` - and no second: `folder_name` goes with none of the others, and `file_names` with neither
+  `select` nor `file`. A `no_source` line takes none of them, nor `null_values` or `match`.
+- **`folder_name`**: `0` or `1`. **`file_names`**: a non-empty list of distinct, non-empty globs.
 - **`repeats`**: `once` or `accumulate`.
 - **`join`**: `nested` or `by_key`.
 - **`null_values`**: a list of distinct values, each non-empty and without surrounding whitespace -
@@ -553,6 +678,8 @@ Then what the file **says**, against the API's target schema, together with what
 | Joins | A child table without a `join`, or a top-level table with one. A `nested` child whose `record` names a `file`. A `by_key` child whose `record` names no `file`; whose parent repeats `accumulate`, has no primary key or is a child table itself; or whose foreign key to its parent references anything but the parent's whole primary key, or is one of several. |
 | Child tables | A child table that declares `repeats` (its records belong to its parent's); whose parent table the file does not map, or does not read; or with foreign keys to more than one other table. |
 | Reader | A `reader` or `order` the engine does not have; a `name` glob it cannot use; a namespace XML reserves (the `xml` and `xmlns` prefixes, and their namespaces); a top-level table whose `record` names no `file`, or a file kind `files` does not declare. |
+| Folder records | A nested child read from folders under an item record, or from items under a folder record. `.` in the `folders` of a table read on its own. A line of a folder record with only a `select`, or a `file` that `files` does not declare, or one read by the `xml` reader without a `select`. A line of an item record with `file`, `folder_name` or `file_names`. `file_names` on a column that is not a `list`. `folder_name` 1 when some of the table's folders sit directly in the data directory. |
+| Globs | A glob in `folders`, `file_names` or a `name` that is absolute or uses `\\`, holds an empty, `.` or `..` level (but `.` alone, in a nested child's `folders`), or holds `**`. A `name` with a wildcard before its file name. |
 | Selectors and patterns | A `select` or `record.select` that does not compile as an XPath, or uses a prefix its file kind does not declare; a `match` that is not a regular expression. |
 
 Each has its code in [What an extraction returns](#what-an-extraction-returns).
@@ -573,7 +700,9 @@ The `xml` reader reads each data file as one XML document:
 - Prefixes resolve against the file kind's `namespaces`.
 
 A data file that is not well-formed XML fails as a whole: it is one [record error](#what-an-extraction-returns)
-naming the file, with the parser's message as the reason, and the other files are read on.
+naming the file, with the parser's message as the reason, and the other files are read on. A file read
+inside a folder record that is not well-formed leaves its lines empty instead
+([Files inside a folder record](#files-inside-a-folder-record)).
 
 ## Decoding
 
@@ -610,8 +739,8 @@ failure names the data file, the column and why: `'M' is not one of male, female
 
 `Extractor.Extract` returns an `ExtractionResult`:
 
-- **`Records`** - the top-level records that decoded, as trees: each `ExtractedRecord` has its `Table`,
-  its `DataFile` (relative to the data directory), `Values` holding every column of the table by name,
+- **`Records`** - the top-level records that decoded, as trees, table by table: each `ExtractedRecord` has
+  its `Table`, its `DataFile` (relative to the data directory; a folder record's folder), `Values` holding every column of the table by name,
   and its `Children` - the records of its child tables, nested or by key alike, table by table in the
   order the extraction file lists them, each table's in the order they were read. A column the file has no
   line for, or a `no_source` one, is null - or an empty list; a child's parent keys hold its parent's
@@ -641,7 +770,7 @@ reader treats as a failed ingest (a missing export directory, no exports in it):
 | `ExtractionFile.Unreadable` | The file port's stand-in: the file is there but cannot be read. |
 | `ExtractionFile.InvalidJson` | Text that is not JSON, or an object that repeats a property. |
 | `ExtractionFile.FormatVersion` | A `format_version` other than `1`. |
-| `ExtractionFile.Invalid` | Anything that does not fit [the JSON Schema](#the-json-schema), reported as `<path> does not fit the extraction file's JSON Schema: <reason>`; a `name` glob the engine cannot use; a namespace XML reserves; a top-level table's or a by-key child's `record` naming no `file`, or one `files` does not declare; a child table without a `join`, or a top-level table with one; a nested child's `record` naming a `file`; a by-key child whose parent repeats `accumulate` or has no primary key; a child table declaring `repeats`; or a child table whose parent table the file does not map, or that is not read itself. |
+| `ExtractionFile.Invalid` | Anything that does not fit [the JSON Schema](#the-json-schema), reported as `<path> does not fit the extraction file's JSON Schema: <reason>`; a glob the engine cannot use; a nested child read unlike its parent, items or folders; `.` in the `folders` of a table read on its own; a line its record cannot read - in an item record, one with `file`, `folder_name` or `file_names`; in a folder record, one with only a `select`; a line's `file` that `files` does not declare, or without the `select` its reader needs; `file_names` on a column that is not a `list`; `folder_name` 1 where a folder sits directly in the data directory; a namespace XML reserves; a top-level table's or a by-key child's `record` naming no `file`, or one `files` does not declare; a child table without a `join`, or a top-level table with one; a nested child's `record` naming a `file`; a by-key child whose parent repeats `accumulate` or has no primary key; a child table declaring `repeats`; or a child table whose parent table the file does not map, or that is not read itself. |
 | `ExtractionFile.SchemaVersion` | A `schema` other than the API's own `name@version`. |
 | `ExtractionFile.UnknownTable`, `ExtractionFile.UnknownColumn` | A table or column the target schema does not have. |
 | `ExtractionFile.RequiredColumnNotMapped` | A required column, or a by-key child's key, without a `mapped` line. |
@@ -650,11 +779,12 @@ reader treats as a failed ingest (a missing export directory, no exports in it):
 | `ExtractionFile.Unsupported` | A reader or order the engine does not have; a table with foreign keys to more than one other table; a by-key child joining a child table, or joined on anything but its parent's whole primary key, or through more than one foreign key. |
 | `ExtractionFile.InvalidSelector` | An XPath that does not compile, or uses a prefix its file kind does not declare. |
 | `ExtractionFile.InvalidMatch` | A `match` that is not a regular expression. |
-| `Extraction.DirectoryMissing` | A file kind's directory - the data directory, or the directory part of its `name` - does not exist. |
-| `Extraction.NoDataFiles` | No data file matches a file kind's `name`. |
+| `Extraction.DirectoryMissing` | A file kind's directory - the data directory, or the directory part of its `name` - does not exist; or, for a table read from folders, the data directory. |
+| `Extraction.NoDataFiles` | No data file matches the `name` of a file kind a table reads its items from. |
+| `Extraction.NoFolders` | A glob in the `folders` of a top-level table, or of a `by_key` child, matches no folder. |
 
-Every file kind's data files are found before any is read, so a missing directory never leaves a run half
-done.
+Every data file and folder a table reads on its own is found before any is read, so a missing directory
+never leaves a run half done.
 
 ## Running the engine in biobank_api
 
@@ -720,6 +850,7 @@ list** - what that file left undone. The gap list is Tool 1's to-do list, as the
   its columns.
 - **A child table counts every record read under any of its parents** - a sample under every patient -
   including those under a parent that failed; a by-key child counts every record it read, attached or not.
+  A [one-to-one child](#one-to-one-children) that found nothing is no record, so it is not counted.
   One patient's sample with a value is enough to keep the column off the list.
 - **Both lists follow the target schema's order**, table by table and column by column, whatever order
   the extraction file maps them in.
