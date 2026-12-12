@@ -25,19 +25,21 @@ internal static class DataFiles
     /// </summary>
     public static ErrorOr<IReadOnlyList<DataFile>> Find(string dataDirectory, FileKindPlan fileKind)
     {
-        var directory = Path.Join(dataDirectory, fileKind.Directory);
+        // The load checks keep wildcards out of the glob's directory.
+        var levels = fileKind.Glob.Levels;
+        var directory = Path.Join(dataDirectory, string.Join('/', levels.Take(levels.Count - 1)));
         if (!Directory.Exists(directory))
         {
             return Error.Failure(ExtractionErrorCodes.DirectoryMissing, $"files.{fileKind.Name}: directory not found: {directory}");
         }
 
-        var files = Directory.EnumerateFiles(directory, fileKind.FilePattern, Options)
+        var files = Directory.EnumerateFiles(directory, levels[^1], Options)
             .Select(path => new DataFile(path, Path.GetRelativePath(dataDirectory, path).Replace(Path.DirectorySeparatorChar, '/')))
             .OrderBy(file => file.Name, StringComparer.Ordinal)
             .ToList();
 
         return files.Count > 0
             ? files
-            : Error.Failure(ExtractionErrorCodes.NoDataFiles, $"files.{fileKind.Name}: no data file matches '{fileKind.Glob}' in {dataDirectory}");
+            : Error.Failure(ExtractionErrorCodes.NoDataFiles, $"files.{fileKind.Name}: no data file matches '{fileKind.Glob.Text}' in {dataDirectory}");
     }
 }

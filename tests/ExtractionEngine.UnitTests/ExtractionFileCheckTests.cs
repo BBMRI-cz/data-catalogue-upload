@@ -145,7 +145,7 @@ public sealed class ExtractionFileCheckTests
     }
 
     [Theory]
-    [InlineData("""{ "decision": "mapped" }""", "tables.person.columns.age", "it needs 'select'")]
+    [InlineData("""{ "decision": "mapped" }""", "tables.person.columns.age", "it needs one of 'select', 'file', 'folder_name', 'file_names'")]
     [InlineData("""{ "decision": "mapped", "select": 7 }""", "tables.person.columns.age.select", "7 is not a string")]
     [InlineData("""{ "decision": "mapped", "select": "" }""", "tables.person.columns.age.select", "it is empty")]
     [InlineData("""{ "decision": "mapped", "select": "@age", "null_values": "-" }""", "tables.person.columns.age.null_values", "'-' is not an array")]
@@ -266,7 +266,7 @@ public sealed class ExtractionFileCheckTests
     [InlineData(
         "\"select\": \"/p:people/p:person\"",
         "\"path\": \"/p:people/p:person\"",
-        new[] { $"tables.person.record {DoesNotFit}: it needs 'select'", $"tables.person.record.path {DoesNotFit}: the format has no such property here" })]
+        new[] { $"tables.person.record {DoesNotFit}: it needs one of 'select', 'folders'", $"tables.person.record.path {DoesNotFit}: the format has no such property here" })]
     public void ANameTheFormatRenamedStopsTheExtraction(string name, string oldName, string[] reasons)
     {
         var result = Extract(Replace(ExtractionFileText(Person(PersonId)), name, oldName));
@@ -474,6 +474,208 @@ public sealed class ExtractionFileCheckTests
         Assert.False(result.IsError, Describe(result));
     }
 
+    [Theory]
+    [InlineData("""{ "select": "/p:people/p:person", "folders": ["runs/*"] }""", "tables.person.record.select", "it cannot go with 'folders'")]
+    [InlineData("""{ "file": "people", "folders": ["runs/*"] }""", "tables.person.record.file", "it cannot go with 'folders'")]
+    [InlineData("""{ "folders": [] }""", "tables.person.record.folders", "it is empty")]
+    [InlineData("""{ "folders": ["runs/*", "runs/*"] }""", "tables.person.record.folders", "it lists the same value more than once")]
+    [InlineData("""{ "folders": "runs/*" }""", "tables.person.record.folders", "'runs/*' is not an array")]
+    [InlineData("""{ "folders": [""] }""", "tables.person.record.folders[0]", "it is empty")]
+    public void AFolderRecordOfTheWrongShapeStopsTheExtraction(string record, string path, string reason)
+    {
+        var result = Extract(ExtractionFileText($$"""
+            "person": { "record": {{record}}, "columns": { "person_id": { "decision": "mapped", "folder_name": 0 } } }
+            """));
+
+        AssertInvalid(result, $"{path} {DoesNotFit}: {reason}");
+    }
+
+    [Theory]
+    [InlineData("""{ "decision": "mapped", "folder_name": 0, "select": "@x" }""", "select", "it cannot go with 'folder_name'")]
+    [InlineData("""{ "decision": "mapped", "folder_name": 0, "file": "people" }""", "file", "it cannot go with 'folder_name'")]
+    [InlineData("""{ "decision": "mapped", "folder_name": 0, "file_names": ["*"] }""", "file_names", "it cannot go with 'folder_name'")]
+    [InlineData("""{ "decision": "mapped", "file_names": ["*"], "select": "@x" }""", "select", "it cannot go with 'file_names'")]
+    [InlineData("""{ "decision": "mapped", "file_names": ["*"], "file": "people" }""", "file", "it cannot go with 'file_names'")]
+    [InlineData("""{ "decision": "mapped", "folder_name": 2 }""", "folder_name", "2 is not one of 0, 1")]
+    [InlineData("""{ "decision": "mapped", "folder_name": "0" }""", "folder_name", "'0' is not one of 0, 1")]
+    [InlineData("""{ "decision": "mapped", "file_names": [] }""", "file_names", "it is empty")]
+    [InlineData("""{ "decision": "no_source", "folder_name": 0 }""", "folder_name", "only a mapped line takes it")]
+    [InlineData("""{ "decision": "no_source", "file": "people" }""", "file", "only a mapped line takes it")]
+    [InlineData("""{ "decision": "no_source", "file_names": ["*"] }""", "file_names", "only a mapped line takes it")]
+    public void AFolderLineOfTheWrongShapeStopsTheExtraction(string line, string property, string reason)
+    {
+        var result = Extract(ExtractionFileText(PersonFolders("""["runs/*"]""", $$"""
+            "person_id": { "decision": "mapped", "folder_name": 0 },
+            "aliases": {{line}}
+            """)));
+
+        AssertInvalid(result, $"tables.person.columns.aliases.{property} {DoesNotFit}: {reason}");
+    }
+
+    [Theory]
+    [InlineData("runs/**", "holds '**'; a glob is read one level at a time, and '*' stays within one name")]
+    [InlineData("runs/**/R1", "holds '**'; a glob is read one level at a time, and '*' stays within one name")]
+    [InlineData("runs/2024**", "holds '**'; a glob is read one level at a time, and '*' stays within one name")]
+    [InlineData("/runs/*", "must be relative, with '/' between levels")]
+    [InlineData(@"runs\\*", "must be relative, with '/' between levels")]
+    [InlineData("runs//*", "must not hold an empty, '.' or '..' level")]
+    [InlineData("runs/./*", "must not hold an empty, '.' or '..' level")]
+    [InlineData("runs/../*", "must not hold an empty, '.' or '..' level")]
+    [InlineData("runs/", "must not hold an empty, '.' or '..' level")]
+    public void AGlobTheEngineCannotReadStopsTheExtraction(string glob, string reason)
+    {
+        var folders = Extract(ExtractionFileText(PersonFolders($"[\"{glob}\"]", """ "person_id": { "decision": "mapped", "folder_name": 0 } """)));
+        var fileNames = Extract(ExtractionFileText(PersonFolders("""["runs/*"]""", $$"""
+            "person_id": { "decision": "mapped", "folder_name": 0 },
+            "aliases": { "decision": "mapped", "file_names": ["*", "{{glob}}"] }
+            """)));
+
+        var shown = glob.Replace(@"\\", @"\", StringComparison.Ordinal);
+        AssertInvalid(folders, $"tables.person.record.folders[0] is '{shown}', which {reason}");
+        AssertInvalid(fileNames, $"tables.person.columns.aliases.file_names[1] is '{shown}', which {reason}");
+    }
+
+    [Fact]
+    public void AFileKindNameWithTwoStarsStopsTheExtraction()
+    {
+        var result = Extract(Replace(ExtractionFileText(Person(PersonId)), "\"name\": \"*.xml\"", "\"name\": \"**.xml\""));
+
+        // A table reading the file kind cannot find it either.
+        AssertInvalid(
+            result,
+            "files.people has name '**.xml', which holds '**'; a glob is read one level at a time, and '*' stays within one name",
+            "tables.person.record names file 'people', which the extraction file's files do not declare (or declare wrongly)");
+    }
+
+    [Fact]
+    public void DotIsTheParentRecordsFolderSoOnlyANestedChildTakesIt()
+    {
+        var personId = """ "person_id": { "decision": "mapped", "folder_name": 0 } """;
+        var topLevel = Extract(ExtractionFileText(PersonFolders("""["runs/*", "."]""", personId)));
+        var byKey = Extract(ExtractionFileText($$"""
+            {{PersonFolders("""["runs/*"]""", personId)}},
+            {{Visit("""
+                "visit_id": { "decision": "mapped", "folder_name": 0 },
+                "person_id": { "decision": "mapped", "folder_name": 1 }
+                """, """{ "join": "by_key", "folders": ["."] }""")}}
+            """));
+        var nested = Extract(ExtractionFileText($$"""
+            {{PersonFolders("""["runs/*"]""", personId)}},
+            {{Visit("""
+                "visit_id": { "decision": "mapped", "folder_name": 0 }
+                """, """{ "join": "nested", "folders": ["."] }""")}}
+            """));
+
+        const string Reason = "is '.', the folder of the record a nested child is read under; only a nested child's folders take it";
+        AssertInvalid(topLevel, $"tables.person.record.folders[1] {Reason}");
+        AssertInvalid(byKey, $"tables.visit.record.folders[0] {Reason}");
+        AssertStopped(nested, "Extraction.NoFolders");
+    }
+
+    [Fact]
+    public void ANestedChildIsReadLikeTheRecordsItIsReadUnder()
+    {
+        var folderUnderItem = Extract(ExtractionFileText($$"""
+            {{Person(PersonId)}},
+            {{Visit(""" "visit_id": { "decision": "mapped", "folder_name": 0 } """, """{ "join": "nested", "folders": ["visits/*"] }""")}}
+            """));
+        var itemUnderFolder = Extract(ExtractionFileText($$"""
+            {{PersonFolders("""["runs/*"]""", """ "person_id": { "decision": "mapped", "folder_name": 0 } """)}},
+            {{Visit(VisitId)}}
+            """));
+
+        AssertInvalid(
+            folderUnderItem,
+            "tables.visit.record.folders names folders, but the person records it is read under are items, which hold no folder; a nested child of an item record is read inside it with a 'select'");
+        AssertInvalid(
+            itemUnderFolder,
+            "tables.visit.record.select selects items, but the person records it is read under are folders, which have none to select; a nested child of a folder record is read from the folders inside it, with 'folders'");
+    }
+
+    [Theory]
+    [InlineData("""{ "decision": "mapped", "file": "people", "select": "@name" }""", "file", "names file 'people', but person's records are items, and reading a second file inside one would be a join")]
+    [InlineData("""{ "decision": "mapped", "folder_name": 0 }""", "folder_name", "reads a folder's name, but person's records are items, which have no folder")]
+    [InlineData("""{ "decision": "mapped", "file_names": ["*"] }""", "file_names", "lists a folder's files, but person's records are items, which have no folder")]
+    public void AnItemRecordsLineReadsOnlyInsideTheItem(string line, string property, string reason)
+    {
+        var result = Extract(ExtractionFileText(Person($$"""
+            {{PersonId}},
+            "nickname": {{line}}
+            """)));
+
+        AssertInvalid(result, $"tables.person.columns.nickname.{property} {reason}");
+    }
+
+    [Fact]
+    public void AFolderRecordsLineDoesNotSelectInTheFolder()
+    {
+        var result = Extract(ExtractionFileText(PersonFolders("""["runs/*"]""", """
+            "person_id": { "decision": "mapped", "folder_name": 0 },
+            "nickname": { "decision": "mapped", "select": "@nickname" }
+            """)));
+
+        AssertInvalid(
+            result,
+            "tables.person.columns.nickname.select selects in a person record, but its records are folders, which have nothing to select in; a line of a folder record reads a file inside it with 'file', its name with 'folder_name', or its files with 'file_names'");
+    }
+
+    [Theory]
+    [InlineData("""{ "decision": "mapped", "file": "nobody" }""", "names file 'nobody', which the extraction file's files do not declare (or declare wrongly)")]
+    [InlineData("""{ "decision": "mapped", "file": "people" }""", "reads file 'people' with the xml reader, which needs a 'select'")]
+    public void AFileLineNamesADeclaredFileKindItsReaderCanRead(string line, string reason)
+    {
+        var result = Extract(ExtractionFileText(PersonFolders("""["runs/*"]""", $$"""
+            "person_id": { "decision": "mapped", "folder_name": 0 },
+            "nickname": {{line}}
+            """)));
+
+        AssertInvalid(result, $"tables.person.columns.nickname {reason}");
+    }
+
+    [Fact]
+    public void AFileLinesXPathIsCheckedAgainstItsFileKind()
+    {
+        var result = Extract(ExtractionFileText(PersonFolders("""["runs/*"]""", """
+            "person_id": { "decision": "mapped", "folder_name": 0 },
+            "nickname": { "decision": "mapped", "file": "people", "select": "q:nickname" }
+            """)));
+
+        var error = AssertStopped(result, "ExtractionFile.InvalidSelector");
+        Assert.StartsWith("tables.person.columns.nickname.select is not an XPath the xml reader can run: ", error.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FileNamesFillOnlyAListColumn()
+    {
+        var result = Extract(ExtractionFileText(PersonFolders("""["runs/*"]""", """
+            "person_id": { "decision": "mapped", "folder_name": 0 },
+            "nickname": { "decision": "mapped", "file_names": ["*.txt"] },
+            "aliases": { "decision": "mapped", "file_names": ["*.txt"] }
+            """)));
+
+        AssertInvalid(result, "tables.person.columns.nickname.file_names lists file names, which only a list column holds, but nickname is a string");
+    }
+
+    [Fact]
+    public void FolderNameOneNeverReadsTheDataDirectoryItself()
+    {
+        var personId = """ "person_id": { "decision": "mapped", "folder_name": 0 } """;
+        var nickname = """ "nickname": { "decision": "mapped", "folder_name": 1 } """;
+        var shallow = Extract(ExtractionFileText(PersonFolders("""["runs/*/*", "*"]""", $"{personId}, {nickname}")));
+        var deep = Extract(ExtractionFileText(PersonFolders("""["runs/*/*", "*/*"]""", $"{personId}, {nickname}")));
+        var nested = Extract(ExtractionFileText($$"""
+            {{PersonFolders("""["*"]""", personId)}},
+            {{Visit("""
+                "visit_id": { "decision": "mapped", "folder_name": 0 },
+                "ward": { "decision": "mapped", "folder_name": 1 }
+                """, """{ "join": "nested", "folders": ["."] }""")}}
+            """));
+
+        AssertInvalid(shallow, "tables.person.columns.nickname.folder_name is 1, but some person folders sit 1 level(s) below the data directory, so the folder 1 above them is not inside it");
+        AssertStopped(deep, "Extraction.NoFolders");
+        AssertInvalid(nested, "tables.visit.columns.ward.folder_name is 1, but some visit folders sit 1 level(s) below the data directory, so the folder 1 above them is not inside it");
+    }
+
     private static ErrorOr<ExtractionResult> Extract(string extractionFile)
     {
         using var data = new DataDirectory().With("a.xml", People("""<person id="P1"/>"""));
@@ -508,6 +710,14 @@ public sealed class ExtractionFileCheckTests
         "person": {
           "record": { "file": "people", "select": "/p:people/p:person" },
           {{(repeats is null ? "" : $"\"repeats\": \"{repeats}\",")}}
+          "columns": { {{columns}} }
+        }
+        """;
+
+    /// <summary>The <c>person</c> table, whose records are the folders <paramref name="folders"/> finds, with <paramref name="columns"/> as its lines.</summary>
+    private static string PersonFolders(string folders, string columns) => $$"""
+        "person": {
+          "record": { "folders": {{folders}} },
           "columns": { {{columns}} }
         }
         """;

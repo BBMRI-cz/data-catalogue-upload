@@ -31,7 +31,10 @@ public sealed class ExtractedRecord
     /// <summary>The target schema table the record belongs to.</summary>
     public string Table { get; }
 
-    /// <summary>The data file the record was read from, relative to the data directory.</summary>
+    /// <summary>
+    /// Where the record was read, relative to the data directory: its data file - for a nested item record,
+    /// the data file of the record it sits in - or, for a folder record, its folder.
+    /// </summary>
     public string DataFile { get; }
 
     /// <summary>The decoded value of every column of <see cref="Table"/>, by column name.</summary>

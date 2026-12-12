@@ -1,7 +1,6 @@
 using ExtractionEngine.Decoding;
 using ExtractionEngine.Files;
 using ExtractionEngine.Keys;
-using ExtractionEngine.Reading;
 
 namespace ExtractionEngine.Joins;
 
@@ -9,7 +8,7 @@ namespace ExtractionEngine.Joins;
 /// The by-key children of one top-level table: each read on its own and decoded before the table's
 /// records, then attached under the record whose primary key its foreign key - the target schema's - holds.
 /// A child attached under a record goes with it, as a nested child does: its failures are that record's,
-/// each saying the child's data file, as the record's error names its own.
+/// each saying where the child was read - its data file or its folder - as the record's error names its own.
 /// A child attached under no record is an error of its own.
 /// </summary>
 internal sealed class ByKeyChildren
@@ -27,14 +26,17 @@ internal sealed class ByKeyChildren
     /// <summary>A data file of a by-key child table that did not parse.</summary>
     public void AddUnreadable(RecordError error) => _read.Add((error, null));
 
-    /// <summary>A decoded record of <paramref name="table"/>, a by-key child of the parent, with what failed in it.</summary>
-    public void Add(TablePlan table, DataFile dataFile, ExtractedRecord record, IReadOnlyList<Failure> failures)
+    /// <summary>
+    /// A decoded record of <paramref name="table"/>, a by-key child of the parent, read at <paramref name="place"/> -
+    /// its data file or its folder, relative to the data directory - with what failed in it.
+    /// </summary>
+    public void Add(TablePlan table, string place, ExtractedRecord record, IReadOnlyList<Failure> failures)
     {
         var foreignKey = table.ParentKeys[0];
 
         // The foreign key's values in the order of the parent's primary key, which the load checks hold it to.
         var key = RecordKey.Of(_parent.Table.PrimaryKey.Select(column => record.Values[foreignKey.Fields[IndexOf(foreignKey.ReferencedFields, column)]]));
-        var child = new Child(table, dataFile, record, failures, key);
+        var child = new Child(table, place, record, failures, key);
         _read.Add((null, child));
         if (child.Key is null)
         {
@@ -70,9 +72,9 @@ internal sealed class ByKeyChildren
 
         foreach (var child in children)
         {
-            // The parent's error names the parent's data file, so each failure says which file it is in.
+            // The parent's error names where the parent was read, so each failure says where the child was.
             child.Attached = true;
-            failures.AddRange(child.Failures.Select(failure => failure with { Reason = $"{failure.Reason} (in {child.DataFile.Name})" }));
+            failures.AddRange(child.Failures.Select(failure => failure with { Reason = $"{failure.Reason} (in {child.Place})" }));
         }
 
         return [.. children.Select(child => child.Record)];
@@ -80,7 +82,7 @@ internal sealed class ByKeyChildren
 
     /// <summary>
     /// In the order they were read, each data file that did not parse, and each child attached under no
-    /// record: one error naming its data file, what failed in it and the key it holds.
+    /// record: one error naming where it was read, what failed in it and the key it holds.
     /// </summary>
     public IEnumerable<RecordError> Errors()
     {
@@ -93,7 +95,7 @@ internal sealed class ByKeyChildren
             else if (child is { Attached: false })
             {
                 var unmatched = Unmatched(child);
-                yield return Failure.ToError(child.DataFile.Name, unmatched is null ? child.Failures : [.. child.Failures, unmatched]);
+                yield return Failure.ToError(child.Place, unmatched is null ? child.Failures : [.. child.Failures, unmatched]);
             }
         }
     }
@@ -137,10 +139,10 @@ internal sealed class ByKeyChildren
     /// <remarks>Key: its foreign key's values in the order of the parent's primary key; null when one is empty.</remarks>
     private sealed class Child
     {
-        public Child(TablePlan table, DataFile dataFile, ExtractedRecord record, IReadOnlyList<Failure> failures, IReadOnlyList<object>? key)
+        public Child(TablePlan table, string place, ExtractedRecord record, IReadOnlyList<Failure> failures, IReadOnlyList<object>? key)
         {
             Table = table;
-            DataFile = dataFile;
+            Place = place;
             Record = record;
             Failures = failures;
             Key = key;
@@ -148,7 +150,8 @@ internal sealed class ByKeyChildren
 
         public TablePlan Table { get; }
 
-        public DataFile DataFile { get; }
+        /// <summary>Where it was read: its data file or its folder, relative to the data directory.</summary>
+        public string Place { get; }
 
         public ExtractedRecord Record { get; }
 

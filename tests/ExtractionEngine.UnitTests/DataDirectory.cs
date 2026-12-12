@@ -16,5 +16,12 @@ internal sealed class DataDirectory : IDisposable
         return this;
     }
 
+    /// <summary>Makes the folder <paramref name="name"/>, a path relative to the directory, with the folders above it.</summary>
+    public DataDirectory WithFolder(string name)
+    {
+        Directory.CreateDirectory(System.IO.Path.Join(Path, name));
+        return this;
+    }
+
     public void Dispose() => Directory.Delete(Path, recursive: true);
 }

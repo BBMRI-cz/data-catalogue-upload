@@ -23,4 +23,5 @@ internal static class ExtractionErrorCodes
     public const string InvalidMatch = "ExtractionFile.InvalidMatch";
     public const string DirectoryMissing = "Extraction.DirectoryMissing";
     public const string NoDataFiles = "Extraction.NoDataFiles";
+    public const string NoFolders = "Extraction.NoFolders";
 }

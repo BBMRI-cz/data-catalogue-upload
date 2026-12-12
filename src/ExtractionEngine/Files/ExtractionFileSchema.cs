@@ -43,28 +43,76 @@ internal static class ExtractionFileSchema
             return [];
         }
 
-        var errors = new List<Error>();
-        foreach (var detail in results.Details ?? [])
-        {
-            var evaluationPath = Segments(detail.EvaluationPath);
+        // A failing `if` only means its `then` does not apply: that is not a problem with the file. A name
+        // that fails `propertyNames` is reported once, by the object holding it, rather than again by the name.
+        var details = (results.Details ?? [])
+            .Where(detail => detail.Errors is not null)
+            .Select(detail => (Detail: detail, EvaluationPath: Segments(detail.EvaluationPath)))
+            .Where(detail => !detail.EvaluationPath.Contains("if") && !detail.EvaluationPath.Contains("propertyNames"))
+            .ToList();
 
-            // A failing `if` only means its `then` does not apply: that is not a problem with the file. A name
-            // that fails `propertyNames` is reported once, by the object holding it, rather than again by the name.
-            if (detail.Errors is null || evaluationPath.Contains("if") || evaluationPath.Contains("propertyNames"))
+        // An `anyOf` holds when one of its alternatives does, so an alternative that failed is a problem only
+        // when every one did - and then the problem is one, said once, where its first alternative failed.
+        var anyOfs = details
+            .Select(detail => AnyOf(detail.Detail, detail.EvaluationPath))
+            .OfType<AnyOfFailure>()
+            .GroupBy(failure => failure.Key)
+            .ToDictionary(failures => failures.Key, failures => failures.Select(failure => failure.Alternative).Distinct().Count());
+
+        var errors = new List<Error>();
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (detail, evaluationPath) in details)
+        {
+            var (path, value) = Locate(file, Segments(detail.InstanceLocation));
+            var what = path is null ? "the extraction file does not fit its JSON Schema" : $"{path} does not fit the extraction file's JSON Schema";
+            if (AnyOf(detail, evaluationPath) is { } anyOf)
             {
+                var alternatives = Subschema(anyOf.Path);
+                if (anyOfs[anyOf.Key] == alternatives.GetArrayLength() && reported.Add(anyOf.Key))
+                {
+                    errors.Add(Error.Validation(ExtractionErrorCodes.Invalid, $"{what}: {NeedsOneOf(alternatives)}"));
+                }
+
                 continue;
             }
 
-            var (path, value) = Locate(file, Segments(detail.InstanceLocation));
+            // A property that fails `dependentSchemas` is reported by the property that cannot go with it, so the
+            // keyword's own summary would only say it again.
             var subschema = Subschema(evaluationPath);
-            var what = path is null ? "the extraction file does not fit its JSON Schema" : $"{path} does not fit the extraction file's JSON Schema";
-            foreach (var (keyword, message) in detail.Errors)
+            foreach (var (keyword, message) in detail.Errors!.Where(error => error.Key != "dependentSchemas"))
             {
                 errors.Add(Error.Validation(ExtractionErrorCodes.Invalid, $"{what}: {Reason(keyword, message, value, subschema, evaluationPath)}"));
             }
         }
 
         return errors;
+    }
+
+    /// <summary>
+    /// Where a failure sits under an <c>anyOf</c>: the <c>anyOf</c> - keyed by the instance it was checked
+    /// against and its own path - and which of its alternatives failed; null when it sits under none.
+    /// </summary>
+    private static AnyOfFailure? AnyOf(EvaluationResults detail, List<string> evaluationPath)
+    {
+        var index = evaluationPath.IndexOf("anyOf");
+        if (index < 0 || index + 1 >= evaluationPath.Count)
+        {
+            return null;
+        }
+
+        var path = evaluationPath[..(index + 1)];
+        return new AnyOfFailure($"{detail.InstanceLocation}#{string.Join('/', path)}", path, evaluationPath[index + 1]);
+    }
+
+    // Every alternative of an `anyOf` failed: each requires properties, so the value needs those of one of them.
+    private static string NeedsOneOf(JsonElement alternatives)
+    {
+        var options = alternatives.EnumerateArray()
+            .Select(alternative => Has(alternative, "required", out var required)
+                ? string.Join(" and ", required.EnumerateArray().Select(name => $"'{name.GetString()}'"))
+                : null)
+            .OfType<string>();
+        return $"it needs one of {string.Join(", ", options)}";
     }
 
     // Why a keyword failed, said with the value that failed it. A keyword not named here keeps the
@@ -74,7 +122,7 @@ internal static class ExtractionFileSchema
         string message,
         JsonElement value,
         JsonElement subschema,
-        IReadOnlyList<string> evaluationPath)
+        List<string> evaluationPath)
     {
         switch (keyword)
         {
@@ -91,7 +139,7 @@ internal static class ExtractionFileSchema
             case "type" when Has(subschema, "type", out var type):
                 return $"{Show(value)} is not {(type.GetString() is "array" or "object" ? "an" : "a")} {type.GetString()}";
 
-            case "minLength" or "minProperties":
+            case "minLength" or "minProperties" or "minItems":
                 return "it is empty";
 
             case "uniqueItems":
@@ -101,10 +149,14 @@ internal static class ExtractionFileSchema
             case "propertyNames":
                 return "it has an empty name";
 
-            // A false schema: a property the file may not have - one the format does not have at all, or,
-            // under a `then`, a hint on a no_source line, which maps nothing.
+            // A false schema: a property the file may not have - one the format does not have at all; under a
+            // `then`, a hint on a no_source line, which maps nothing; or, under `dependentSchemas`, one that
+            // cannot go with a property the object has, such as a second way for a line to find its value.
             case "":
-                return evaluationPath.Contains("then") ? "only a mapped line takes it" : "the format has no such property here";
+                var dependency = evaluationPath.IndexOf("dependentSchemas");
+                return dependency >= 0 && dependency + 1 < evaluationPath.Count ? $"it cannot go with '{evaluationPath[dependency + 1]}'"
+                    : evaluationPath.Contains("then") ? "only a mapped line takes it"
+                    : "the format has no such property here";
 
             default:
                 return message;
@@ -186,6 +238,9 @@ internal static class ExtractionFileSchema
 
     private static List<string> Segments(JsonPointer pointer) =>
         [.. Enumerable.Range(0, pointer.SegmentCount).Select(index => pointer.GetSegment(index).ToString())];
+
+    /// <summary>A failure under an <c>anyOf</c>: which <c>anyOf</c> (<see cref="Key"/>, at <see cref="Path"/>), and which alternative.</summary>
+    private sealed record AnyOfFailure(string Key, List<string> Path, string Alternative);
 
     private static JsonDocument LoadDocument()
     {

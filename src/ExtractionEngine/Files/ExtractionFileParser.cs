@@ -16,8 +16,9 @@ namespace ExtractionEngine.Files;
 /// there. Then what it says, against the API's target schema - its version, tables and columns that exist,
 /// required columns mapped, a join on every child table and on no other, a nested child's parent keys left
 /// to the engine, a by-key child's joined on a parent key that names one record, null values that fit their
-/// column - and against what the engine can run: a reader and an order it has, a usable name glob, XPaths
-/// and patterns that compile. Each stage reports every problem at once, each with the path to where it
+/// column - against how a table's records are read, items or folders, and the lines each takes - and
+/// against what the engine can run: a reader and an order it has, usable globs, XPaths and patterns that
+/// compile. Each stage reports every problem at once, each with the path to where it
 /// sits. Nothing here touches the disk.
 /// </summary>
 internal sealed class ExtractionFileParser
@@ -123,7 +124,7 @@ internal sealed class ExtractionFileParser
         }
 
         var tables = ReadTables(file.Tables, fileKinds);
-        return new ExtractionPlan(file.Source, [.. fileKinds.Values], tables, Undecided());
+        return new ExtractionPlan(file.Source, tables, Undecided());
     }
 
     // The target schema's columns with no line, in its order - minus a child table's key to its parent: a
@@ -176,20 +177,52 @@ internal sealed class ExtractionFileParser
         }
 
         var glob = fileKind.Name;
-        var segments = glob.Split('/');
-        var directory = segments[..^1];
-        var problem =
-            Path.IsPathRooted(glob) || glob.Contains('\\', StringComparison.Ordinal) ? "must be relative to the data directory, with '/' between directories"
-            : segments.Any(segment => segment is "" or "." or "..") ? "must not hold an empty, '.' or '..' segment"
-            : directory.Any(segment => segment.IndexOfAny(['*', '?']) >= 0) ? "may hold wildcards only in its file name"
-            : null;
+        var levels = glob.Split('/');
+        var problem = GlobProblem(glob, levels)
+            ?? (levels[..^1].Any(level => level.IndexOfAny(['*', '?']) >= 0) ? "may hold wildcards only in its file name" : null);
         if (problem is not null)
         {
             Invalid(path, $"has name '{glob}', which {problem}");
             return null;
         }
 
-        return new FileKindPlan(name, glob, string.Join('/', directory), segments[^1], namespaces);
+        return new FileKindPlan(name, new PathGlob(glob, levels), namespaces);
+    }
+
+    // What makes a glob unusable, whatever it finds: a glob is relative to a directory and read one level at
+    // a time, so it is never absolute, never leaves its directory and never spans levels with `**`.
+    private static string? GlobProblem(string glob, string[] levels) =>
+        Path.IsPathRooted(glob) || glob.Contains('\\', StringComparison.Ordinal) ? "must be relative, with '/' between levels"
+        : levels.Any(level => level is "" or "." or "..") ? "must not hold an empty, '.' or '..' level"
+        : glob.Contains("**", StringComparison.Ordinal) ? "holds '**'; a glob is read one level at a time, and '*' stays within one name"
+        : null;
+
+    /// <summary>
+    /// A glob of <c>file_names</c>, or of a folder record's <c>folders</c> - where <c>.</c>, the parent record's
+    /// own folder, is allowed when <paramref name="nested"/>.
+    /// </summary>
+    private PathGlob? ReadGlob(string glob, string path, bool folders, bool nested)
+    {
+        if (glob == "." && folders)
+        {
+            if (nested)
+            {
+                return new PathGlob(glob, []);
+            }
+
+            Invalid(path, "is '.', the folder of the record a nested child is read under; only a nested child's folders take it");
+            return null;
+        }
+
+        var levels = glob.Split('/');
+        var problem = GlobProblem(glob, levels);
+        if (problem is not null)
+        {
+            Invalid(path, $"is '{glob}', which {problem}");
+            return null;
+        }
+
+        return new PathGlob(glob, levels);
     }
 
     private List<TablePlan> ReadTables(Dictionary<string, TableDocument> tables, IReadOnlyDictionary<string, FileKindPlan> fileKinds)
@@ -224,7 +257,7 @@ internal sealed class ExtractionFileParser
         var reached = new HashSet<string>(StringComparer.Ordinal);
         foreach (var table in mapped.Where(table => table.Parent is null))
         {
-            var plan = ReadTable(table, fileKinds, null, null, mapped, reached);
+            var plan = ReadTable(table, fileKinds, null, null, null, mapped, reached);
             if (plan is not null)
             {
                 plans.Add(plan);
@@ -249,39 +282,38 @@ internal sealed class ExtractionFileParser
 
     /// <summary>
     /// Reads one table and, under it, every table the file maps as its child. A top-level table and a
-    /// by-key child are read on their own, from the file kind their record names; a nested child is read
-    /// from <paramref name="parentFileKind"/>, its parent's.
+    /// by-key child are read on their own: items from the file kind their record names, or folders from the
+    /// data directory. A nested child is read inside each record of its parent: items inside an item, read
+    /// from <paramref name="parent"/>'s file kind, and folders inside a folder.
     /// </summary>
     /// <param name="parent">The table it is a child of; null for a top-level table.</param>
+    /// <param name="parentRecords">Where the parent's records are; null for a top-level table, and for a child
+    /// whose parent's records could not be read.</param>
+    /// <param name="parentDepth">The fewest levels below the data directory a folder record of the parent
+    /// sits; null when its records are not folders, or could not be read.</param>
     private TablePlan? ReadTable(
         MappedTable table,
         IReadOnlyDictionary<string, FileKindPlan> fileKinds,
         MappedTable? parent,
-        FileKindPlan? parentFileKind,
+        RecordPlan? parentRecords,
+        int? parentDepth,
         IReadOnlyList<MappedTable> mapped,
         HashSet<string> reached)
     {
         reached.Add(table.Table.Name);
         var path = table.Path;
-        var record = table.Document.Record;
 
         // A child that does not say how it joins is read as nested, so that what is under it is still checked.
         var join = ReadJoin(table);
         JoinKind? readAs = table.Parent is null ? null : join ?? JoinKind.Nested;
+        RecordPlan? records = IsFolderRecord(table)
+            ? ReadFolderRecords(table, readAs, parent)
+            : ReadItemRecords(table, readAs, parent, parentRecords, fileKinds);
 
-        FileKindPlan? fileKind;
-        if (readAs is JoinKind.Nested)
-        {
-            fileKind = parentFileKind;
-            if (record.File is not null)
-            {
-                Invalid($"{path}.record", $"names file '{record.File}'; a nested child is read from its parent's records, so its record names none");
-            }
-        }
-        else
-        {
-            fileKind = OwnFileKind(table, fileKinds);
-        }
+        // How deep its folders sit, for a line reading the name of the folder above one.
+        var depth = records is FolderRecords folders
+            ? (readAs is JoinKind.Nested ? parentDepth : 0) + folders.Globs.Min(glob => glob.Levels.Count)
+            : null;
 
         if (join is JoinKind.ByKey)
         {
@@ -294,11 +326,6 @@ internal sealed class ExtractionFileParser
             Invalid($"{path}.repeats", "is declared on a child table; only a top-level table repeats, as a child table's records belong to its parent's");
         }
 
-        if (fileKind is not null)
-        {
-            CheckSelector(record.Select, fileKind, $"{path}.record.select");
-        }
-
         // The columns of a child's foreign key to its parent. A nested child's are the engine's to fill from
         // the parent record, never a line's; a by-key child's must be mapped, as the key it is joined on. A
         // child that does not say how it joins has them neither refused nor required.
@@ -309,7 +336,7 @@ internal sealed class ExtractionFileParser
         foreach (var (column, line) in table.Document.Columns)
         {
             _lines.Add((table.Table.Name, column));
-            var plan = ReadLine(table, engineFilled, column, line, fileKind, $"{path}.columns.{column}");
+            var plan = ReadLine(table, engineFilled, column, line, records, depth, fileKinds, $"{path}.columns.{column}");
             if (plan is not null)
             {
                 columns.Add(plan);
@@ -322,7 +349,7 @@ internal sealed class ExtractionFileParser
         var children = new List<TablePlan>();
         foreach (var child in mapped.Where(child => child.Parent == table.Table.Name))
         {
-            var plan = ReadTable(child, fileKinds, table, fileKind, mapped, reached);
+            var plan = ReadTable(child, fileKinds, table, records, depth, mapped, reached);
             if (plan is not null)
             {
                 children.Add(plan);
@@ -333,9 +360,85 @@ internal sealed class ExtractionFileParser
         RepeatStrategy? repeats = table.Parent is not null ? null
             : table.Document.Repeats == Accumulate ? RepeatStrategy.Accumulate
             : RepeatStrategy.Once;
-        return fileKind is null
+        return records is null
             ? null
-            : new TablePlan(table.Table, fileKind, record.Select, columns, readAs, table.ParentKeys, children, repeats);
+            : new TablePlan(table.Table, records, columns, readAs, table.ParentKeys, IsOneToOne(table), children, repeats);
+    }
+
+    // The JSON Schema gives a record `folders` or a `select`, never both.
+    private static bool IsFolderRecord(MappedTable table) => table.Document.Record.Folders is not null;
+
+    // A child whose primary key is its foreign key to its parent has at most one record per parent record.
+    private static bool IsOneToOne(MappedTable table) =>
+        table.ParentKeys.Count > 0
+        && table.Table.PrimaryKey.Count > 0
+        && table.Table.PrimaryKey.ToHashSet(StringComparer.Ordinal).SetEquals(table.ParentKeys.SelectMany(key => key.Fields));
+
+    /// <summary>
+    /// A table's folder records: the folders its globs find, relative to the data directory for a table read
+    /// on its own, and to each parent record's folder - which <c>.</c> names - for a nested child, whose parent
+    /// must then be read from folders too.
+    /// </summary>
+    private FolderRecords? ReadFolderRecords(MappedTable table, JoinKind? readAs, MappedTable? parent)
+    {
+        if (readAs is JoinKind.Nested && !IsFolderRecord(parent!))
+        {
+            Invalid(
+                $"{table.Path}.record.folders",
+                $"names folders, but the {parent!.Table.Name} records it is read under are items, which hold no folder; a nested child of an item record is read inside it with a 'select'");
+            return null;
+        }
+
+        var globs = table.Document.Record.Folders!
+            .Select((glob, index) => ReadGlob(glob, $"{table.Path}.record.folders[{index}]", folders: true, nested: readAs is JoinKind.Nested))
+            .ToList();
+        return globs.Any(glob => glob is null) ? null : new FolderRecords([.. globs.OfType<PathGlob>()]);
+    }
+
+    /// <summary>
+    /// A table's item records: what its <c>select</c> finds, in each data file of the file kind its record
+    /// names for a table read on its own, and inside each parent record, from the parent's file kind, for a
+    /// nested child, whose parent must then be read as items too.
+    /// </summary>
+    private ItemRecords? ReadItemRecords(
+        MappedTable table,
+        JoinKind? readAs,
+        MappedTable? parent,
+        RecordPlan? parentRecords,
+        IReadOnlyDictionary<string, FileKindPlan> fileKinds)
+    {
+        var record = table.Document.Record;
+        FileKindPlan? fileKind;
+        if (readAs is JoinKind.Nested)
+        {
+            if (IsFolderRecord(parent!))
+            {
+                Invalid(
+                    $"{table.Path}.record.select",
+                    $"selects items, but the {parent!.Table.Name} records it is read under are folders, which have none to select; a nested child of a folder record is read from the folders inside it, with 'folders'");
+                return null;
+            }
+
+            fileKind = (parentRecords as ItemRecords)?.FileKind;
+            if (record.File is not null)
+            {
+                Invalid($"{table.Path}.record", $"names file '{record.File}'; a nested child is read from its parent's records, so its record names none");
+            }
+        }
+        else
+        {
+            fileKind = OwnFileKind(table, fileKinds);
+        }
+
+        // The JSON Schema gives a record without folders a select.
+        var select = record.Select ?? throw new InvalidOperationException("The JSON Schema let through a record with neither folders nor a select.");
+        if (fileKind is null)
+        {
+            return null;
+        }
+
+        CheckSelector(select, fileKind, $"{table.Path}.record.select");
+        return new ItemRecords(fileKind, select);
     }
 
     /// <summary>
@@ -461,12 +564,18 @@ internal sealed class ExtractionFileParser
         }
     }
 
+    /// <summary>One line: nothing for a <c>no_source</c> one, and for a <c>mapped</c> one where it finds its value and its hints.</summary>
+    /// <param name="records">Where the table's records are; null when they could not be read.</param>
+    /// <param name="depth">The fewest levels below the data directory a folder record of the table sits; null
+    /// when its records are not folders, or could not be read.</param>
     private ColumnPlan? ReadLine(
         MappedTable table,
         IReadOnlySet<string> engineFilled,
         string column,
         LineDocument line,
-        FileKindPlan? fileKind,
+        RecordPlan? records,
+        int? depth,
+        IReadOnlyDictionary<string, FileKindPlan> fileKinds,
         string path)
     {
         var field = table.Table.Fields.FirstOrDefault(candidate => candidate.Name == column);
@@ -488,12 +597,9 @@ internal sealed class ExtractionFileParser
             return null;
         }
 
-        // The JSON Schema holds a mapped line to a select.
-        var select = line.Select ?? throw new InvalidOperationException("The JSON Schema let through a mapped line without a select.");
-        if (fileKind is not null)
-        {
-            CheckSelector(select, fileKind, $"{path}.select");
-        }
+        var source = IsFolderRecord(table)
+            ? ReadFolderLine(table, field, line, depth, fileKinds, path)
+            : ReadItemLine(table, line, records as ItemRecords, path);
 
         Regex? match = null;
         if (line.Match is not null)
@@ -509,9 +615,104 @@ internal sealed class ExtractionFileParser
             }
         }
 
-        var plan = new ColumnPlan(field, select, line.NullValues ?? [], match);
+        if (source is null)
+        {
+            return null;
+        }
+
+        var plan = new ColumnPlan(field, source, line.NullValues ?? [], match);
         CheckNullValues(plan, path);
         return plan;
+    }
+
+    /// <summary>
+    /// Where a line of an item record finds its value: a <c>select</c> relative to the item. An item has no
+    /// folder, and reading a second file inside one would be a join, so nothing else will do.
+    /// </summary>
+    /// <param name="items">The table's item records; null when they could not be read.</param>
+    private SelectInItem? ReadItemLine(MappedTable table, LineDocument line, ItemRecords? items, string path)
+    {
+        (string Property, string Reason)? refused =
+            line.File is not null ? ("file", $"names file '{line.File}', but {table.Table.Name}'s records are items, and reading a second file inside one would be a join")
+            : line.FolderName is not null ? ("folder_name", $"reads a folder's name, but {table.Table.Name}'s records are items, which have no folder")
+            : line.FileNames is not null ? ("file_names", $"lists a folder's files, but {table.Table.Name}'s records are items, which have no folder")
+            : null;
+        if (refused is var (property, reason))
+        {
+            Invalid($"{path}.{property}", reason);
+            return null;
+        }
+
+        // The JSON Schema gives a mapped line a way to find its value; the one left is a select.
+        var select = line.Select ?? throw new InvalidOperationException("The JSON Schema let through a mapped line that finds its value nowhere.");
+        if (items is not null)
+        {
+            CheckSelector(select, items.FileKind, $"{path}.select");
+        }
+
+        return new SelectInItem(select);
+    }
+
+    /// <summary>
+    /// Where a line of a folder record finds its value: its folder's name, a file inside it, or the names of
+    /// the files it holds. A folder has no item to select in.
+    /// </summary>
+    private ValueSource? ReadFolderLine(
+        MappedTable table,
+        SchemaField field,
+        LineDocument line,
+        int? depth,
+        IReadOnlyDictionary<string, FileKindPlan> fileKinds,
+        string path)
+    {
+        // The JSON Schema lets a line find its value one way, but for a select with a file.
+        if (line.FolderName is { } level)
+        {
+            // The data directory is the host's, so its own name - or any above it - is never the source's.
+            if (depth <= level)
+            {
+                Invalid(
+                    $"{path}.folder_name",
+                    $"is {level}, but some {table.Table.Name} folders sit {depth} level(s) below the data directory, so the folder {level} above them is not inside it");
+            }
+
+            return new FolderName(level);
+        }
+
+        if (line.FileNames is { } names)
+        {
+            // A list of file names in one value would be a pick among them.
+            if (field.Type is not FieldType.List)
+            {
+                Invalid($"{path}.file_names", $"lists file names, which only a list column holds, but {field.Name} is a {field.Type.ToString().ToLowerInvariant()}");
+            }
+
+            var globs = names.Select((glob, index) => ReadGlob(glob, $"{path}.file_names[{index}]", folders: false, nested: false)).ToList();
+            return globs.Any(glob => glob is null) || field.Type is not FieldType.List ? null : new FileNames([.. globs.OfType<PathGlob>()]);
+        }
+
+        if (line.File is null)
+        {
+            Invalid(
+                $"{path}.select",
+                $"selects in a {table.Table.Name} record, but its records are folders, which have nothing to select in; a line of a folder record reads a file inside it with 'file', its name with 'folder_name', or its files with 'file_names'");
+            return null;
+        }
+
+        if (!fileKinds.TryGetValue(line.File, out var fileKind))
+        {
+            Invalid(path, $"names file '{line.File}', which the extraction file's files do not declare (or declare wrongly)");
+            return null;
+        }
+
+        if (line.Select is null)
+        {
+            Invalid(path, $"reads file '{line.File}' with the xml reader, which needs a 'select'");
+            return null;
+        }
+
+        CheckSelector(line.Select, fileKind, $"{path}.select");
+        return new SelectInFile(fileKind, line.Select);
     }
 
     // A null value is a placeholder for "no value", so it must not be something the line would otherwise
@@ -570,9 +771,16 @@ internal sealed class ExtractionFileParser
 
     private sealed record TableDocument(RecordDocument Record, string? Repeats, Dictionary<string, LineDocument> Columns);
 
-    private sealed record RecordDocument(string? Join, string? File, string Select);
+    private sealed record RecordDocument(string? Join, string? File, string? Select, List<string>? Folders);
 
-    private sealed record LineDocument(string Decision, string? Select, List<string>? NullValues, string? Match);
+    private sealed record LineDocument(
+        string Decision,
+        string? Select,
+        string? File,
+        int? FolderName,
+        List<string>? FileNames,
+        List<string>? NullValues,
+        string? Match);
 
     /// <summary>A table the file maps, before it is read.</summary>
     /// <param name="Parent">The table it is a child of, named by its foreign keys; null for a top-level table.</param>

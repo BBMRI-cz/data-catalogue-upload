@@ -9,10 +9,10 @@ using ExtractionEngine.Files;
 namespace ExtractionEngine.Reading;
 
 /// <summary>
-/// The <c>xml</c> reader. A record is each element the table's record XPath matches in a data file; a
-/// column's value is what its line's XPath, relative to that element, selects - every matching node,
-/// as text, for the decoder to take the first of or, for a list, all of. Prefixes resolve against the
-/// namespaces the file kind declares.
+/// The <c>xml</c> reader. An item record is each element the table's record XPath matches in a data file; a
+/// column's value is what its line's XPath, relative to that element - or, read inside a folder record, in
+/// the file - selects: every matching node, as text, for the decoder to take the first of or, for a list,
+/// all of. Prefixes resolve against the namespaces the file kind declares.
 /// </summary>
 internal static class XmlRecordReader
 {
@@ -35,6 +35,23 @@ internal static class XmlRecordReader
         return Records(document, table);
     }
 
+    /// <summary>The XML file at <paramref name="path"/>; null when it is not well-formed or cannot be opened.</summary>
+    public static XDocument? TryLoad(string path)
+    {
+        try
+        {
+            return XDocument.Load(path);
+        }
+        catch (Exception exception) when (exception is XmlException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The text of every node <paramref name="xpath"/> selects with <paramref name="context"/> as its context node.</summary>
+    public static List<string> Select(XNode context, string xpath, IXmlNamespaceResolver namespaces) =>
+        Text(context.XPathEvaluate(xpath, namespaces));
+
     /// <summary>
     /// Each element <paramref name="table"/>'s record XPath matches with <paramref name="context"/> as
     /// its context node, with the records of its nested child tables read relative to it. A by-key child
@@ -42,18 +59,21 @@ internal static class XmlRecordReader
     /// </summary>
     private static List<RawRecord> Records(XNode context, TablePlan table)
     {
-        var namespaces = table.FileKind.Namespaces;
+        var items = (ItemRecords)table.Records;
+        var namespaces = items.FileKind.Namespaces;
         var records = new List<RawRecord>();
-        foreach (var element in Nodes(context.XPathEvaluate(table.Select, namespaces)).OfType<XElement>())
+        foreach (var element in Nodes(context.XPathEvaluate(items.Select, namespaces)).OfType<XElement>())
         {
             var values = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
             foreach (var column in table.Columns)
             {
-                values[column.Field.Name] = Text(element.XPathEvaluate(column.Select, namespaces));
+                var select = column.Source as SelectInItem
+                    ?? throw new InvalidOperationException($"The load checks let through a line of item record {table.Table.Name} that reads it as a folder.");
+                values[column.Field.Name] = Select(element, select.Select, namespaces);
             }
 
             var nested = table.Children.Where(child => child.Join is JoinKind.Nested);
-            records.Add(new RawRecord(table, values, [.. nested.SelectMany(child => Records(element, child))]));
+            records.Add(new RawRecord(table, values, [.. nested.SelectMany(child => Records(element, child))], Folder: null));
         }
 
         return records;
@@ -84,10 +104,12 @@ internal static class XmlRecordReader
 }
 
 /// <summary>
-/// A record as a reader read it: every node each mapped column selected, as text, by column name, and
-/// the records of its nested child tables, table by table.
+/// A record as a reader read it: the text each mapped column found, by column name, and the records of its
+/// nested child tables, table by table.
 /// </summary>
+/// <param name="Folder">A folder record's folder; null for an item record, which is in its data file.</param>
 internal sealed record RawRecord(
     TablePlan Table,
     IReadOnlyDictionary<string, IReadOnlyList<string>> Values,
-    IReadOnlyList<RawRecord> Children);
+    IReadOnlyList<RawRecord> Children,
+    Folder? Folder);
